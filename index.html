@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GoStation Radar v26.5</title>
+    <title>GoStation Radar v26.7</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <style>
         /* All layout and selective items strictly remained unchanged */
@@ -42,10 +42,20 @@
         table { width: 100%; border-collapse: collapse; }
         th, td { padding: 12px 10px; border-bottom: 1px solid #333; text-align: left; }
         .footer { background: #111; padding: 15px; text-align: center; border-top: 1px solid #333; font-size: 10pt; color: #888; line-height: 1.4; }
+
+        /* Unit-based station color & 0.7s ON / 0.3s OFF blinking classes */
+        @keyframes unitBlink {
+            0%, 70% { opacity: 1; }
+            70.01%, 100% { opacity: 0; }
+        }
+        .unit-green { color: #2ecc71; animation: unitBlink 1s infinite; }
+        .unit-yellow { color: #f1c40f; animation: unitBlink 1s infinite; }
+        .unit-pink { color: #ff69b4; animation: unitBlink 1s infinite; }
+        .unit-white { color: #ffffff; }
     </style>
 </head>
 <body>
-    <div class="title-ribbon">GoStation Radar v26.6</div>
+    <div class="title-ribbon">GoStation Radar v26.7</div>
     <div class="ribbon">
         <button id="btnAgreement" onclick="showTerms()">Agreement / Refresh</button>
         <div class="sync-monitor">Imported: <span id="sync-val">0</span></div>
@@ -89,13 +99,13 @@
     <script>
         const RANGES = [500, 1000, 2000, 3000, 5000, 10000, 15000, 20000];
         let currentRangeIdx = 4;
-        let buffer = [], gpsHistory = [], lastArrowAngle = 0, myPos = null, watchID = null;
+        let buffer = [], gpsHistory = [], lastArrowAngle = 0, myPos = null, watchID = null, blinkTimerID = null;
         let frameCount = 0;
         const canvas = document.getElementById('radarCanvas');
         const ctx = canvas.getContext('2d');
 
         window.onload = () => {
-            const saved = localStorage.getItem('gostation_radar_buffer_v26_6');
+            const saved = localStorage.getItem('gostation_radar_buffer_v26_7');
             if (saved) { 
                 buffer = JSON.parse(saved); 
                 document.getElementById('sync-val').innerText = buffer.length;
@@ -134,7 +144,7 @@
                     const p = line.split(',');
                     return { Name: p[0].replace(/"/g, '').trim(), Lat: parseFloat(p[1]), Lon: parseFloat(p[2]) };
                 }).filter(s => !isNaN(s.Lat));
-                localStorage.setItem('gostation_radar_buffer_v26_6', JSON.stringify(buffer));
+                localStorage.setItem('gostation_radar_buffer_v26_7', JSON.stringify(buffer));
                 localStorage.setItem('gostation_last_sync_PERMANENT', today);
                 document.getElementById('sync-val').innerText = buffer.length;
                 document.getElementById('btnGo').classList.add('ready');
@@ -145,9 +155,20 @@
             }
         }
 
+        function getUnitStyle(name) {
+            const match = (name || "").trim().match(/^(\d+)-Unit/i);
+            if (match) {
+                const unitNum = parseInt(match[1], 10);
+                if (unitNum === 2) return { color: "#2ecc71", blink: true, cssClass: "unit-green" };
+                if (unitNum === 3) return { color: "#f1c40f", blink: true, cssClass: "unit-yellow" };
+                if (unitNum > 3) return { color: "#ff69b4", blink: true, cssClass: "unit-pink" };
+            }
+            return { color: "#ffffff", blink: false, cssClass: "unit-white" };
+        }
+
         function changeRange(dir) {
             let n = currentRangeIdx + dir;
-            if (n >= 0 && n < RANGES.length) { currentRangeIdx = n; updateRangeUI(); drawRadarFrame(); if (watchID) processFrame(); }
+            if (n >= 0 && n < RANGES.length) { currentRangeIdx = n; updateRangeUI(); drawRadarFrame(); if (watchID) renderRadarPoints(); }
         }
         function updateRangeUI() {
             let v = RANGES[currentRangeIdx];
@@ -193,6 +214,10 @@
             document.getElementById('btnGo').style.display = 'none';
             document.getElementById('btnStop').style.display = 'block';
             document.getElementById('accuracy-display').style.display = 'block';
+            if (blinkTimerID) clearInterval(blinkTimerID);
+            blinkTimerID = setInterval(() => {
+                if (myPos) renderRadarPoints();
+            }, 100);
             watchID = setInterval(() => {
                 navigator.geolocation.getCurrentPosition(pos => {
                     myPos = { lat: pos.coords.latitude, lon: pos.coords.longitude };
@@ -205,23 +230,46 @@
         }
         function stopTracking() {
             if (watchID) clearInterval(watchID);
+            if (blinkTimerID) clearInterval(blinkTimerID);
+            watchID = null; blinkTimerID = null;
             document.getElementById('btnGo').style.display = 'block';
             document.getElementById('btnStop').style.display = 'none';
             document.getElementById('accuracy-display').style.display = 'none';
             gpsHistory = []; frameCount = 0; drawRadarFrame();
         }
-        function processFrame() {
-            if (!myPos) return; drawRadarFrame();
+        function renderRadarPoints() {
+            if (!myPos) return;
+            drawRadarFrame();
             const range = RANGES[currentRangeIdx], center = canvas.width / 2, scale = center / range;
+            const isBlinkOn = (performance.now() % 1000) < 700;
             buffer.forEach(s => {
-                const dy = (s.Lat - myPos.lat) * 110540, dx = (s.Lon - myPos.lon) * 111320 * Math.cos(myPos.lat * Math.PI / 180);
-                s.d = Math.sqrt(dx*dx + dy*dy);
-                if (s.d <= range) { ctx.fillStyle = "#2ecc71"; ctx.beginPath(); ctx.arc(center + (dx * scale), center + (dy * -scale), 5, 0, Math.PI * 2); ctx.fill(); }
+                if (s.d !== undefined && s.d <= range) {
+                    const style = getUnitStyle(s.Name);
+                    if (!style.blink || isBlinkOn) {
+                        ctx.fillStyle = style.color;
+                        ctx.beginPath();
+                        ctx.arc(center + (s.dx * scale), center + (s.dy * -scale), 5, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                }
             });
+        }
+        function processFrame() {
+            if (!myPos) return;
+            buffer.forEach(s => {
+                s.dy = (s.Lat - myPos.lat) * 110540;
+                s.dx = (s.Lon - myPos.lon) * 111320 * Math.cos(myPos.lat * Math.PI / 180);
+                s.d = Math.sqrt(s.dx*s.dx + s.dy*s.dy);
+            });
+            renderRadarPoints();
             buffer.sort((a, b) => a.d - b.d);
-            document.getElementById('list-body').innerHTML = buffer.slice(0, 10).map(s => `<tr><td>${s.Name}</td><td>${Math.round(s.d)}m</td></tr>`).join('');
+            document.getElementById('list-body').innerHTML = buffer.slice(0, 10).map(s => {
+                const style = getUnitStyle(s.Name);
+                return `<tr><td class="${style.cssClass}">${s.Name}</td><td>${Math.round(s.d)}m</td></tr>`;
+            }).join('');
             
             frameCount++;
+            const range = RANGES[currentRangeIdx];
             if (buffer[0].d < (range/5) && frameCount % 2 === 0) {
                 const step = range / 5;
                 const unit = step >= 1000 ? " kilometers" : " meters";
