@@ -55,6 +55,15 @@ If you go with **Option 1**, the cleanest layout for scooter riding is:
 Would you like to build this upgrade using **Leaflet + OpenStreetMap** (no API key needed) or the **Google Maps JavaScript API**?
 
 *******************************
+
+# COMMENT 02:
+
+1. I am interested in the solution ' **Choice B: OpenStreetMap + Leaflet.js (Zero API Key)**'. This solution inspire me to get an idea: whether possible to manipulate google map by a script in the procedure:
+1.1 Load all available LAT/LON of GoStations from the website.
+2.2 set the maximum range between GoStations for batter swap, as the battery swap scooter 
+Input a path with several nodes by LAT/LON coordinate.
+Routing plan by batch location data
+
 ****************************************************************************
 ****************************************************************************
 **************************************
