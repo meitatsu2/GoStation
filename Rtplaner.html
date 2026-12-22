@@ -522,3 +522,512 @@
                         lat: parseFloat(s.Lat),
                         lon: parseFloat(s.Lon),
                         unitCount: parseUnitCount(s.Name)
+                    }))
+                    .filter(s => !isNaN(s.lat) && !isNaN(s.lon));
+                document.getElementById('stationCountBadge').innerText = `Stations: ${stations.length}`;
+                return stations.length > 0;
+            } catch (e) {
+                stations = [];
+                document.getElementById('stationCountBadge').innerText = 'Stations: Error';
+                return false;
+            }
+        }
+
+        function getPointColor(pt) {
+            if (pt.type === 'user') return '#3498db'; // Blue
+            if (pt.unitCount > 3) return '#ff69b4';   // Pink
+            if (pt.unitCount === 3) return '#f1c40f'; // Yellow
+            if (pt.unitCount === 2) return '#2ecc71'; // Green
+            return '#ffffff';                         // White
+        }
+
+        function haversineKm(lat1, lon1, lat2, lon2) {
+            const R = 6371.0;
+            const toRad = d => d * Math.PI / 180;
+            const dLat = toRad(lat2 - lat1);
+            const dLon = toRad(lon2 - lon1);
+            const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+                      Math.sin(dLon / 2) * Math.sin(dLon / 2);
+            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        }
+
+        function refreshAll() {
+            renderList();
+            updateBlinkTimer();
+            drawMap();
+            updateDebugAndExport();
+        }
+
+        function addUserLocation() {
+            const coordStr = document.getElementById('coordInput').value.trim();
+            const desc = document.getElementById('descInput').value.trim() || 'User Point';
+            const parts = coordStr.split(',').map(p => parseFloat(p.trim()));
+            if (parts.length !== 2 || isNaN(parts[0]) || isNaN(parts[1])) {
+                alert('Please enter valid coordinates in LAT,LNG format (e.g. 25.0478,121.5170).');
+                return;
+            }
+            routePoints.push({
+                type: 'user',
+                lat: parts[0],
+                lon: parts[1],
+                desc: desc,
+                unitCount: 0
+            });
+            selectedIdx = routePoints.length - 1;
+            document.getElementById('coordInput').value = '';
+            document.getElementById('descInput').value = '';
+            refreshAll();
+        }
+
+        function renderList() {
+            const listEl = document.getElementById('routeList');
+            if (routePoints.length === 0) {
+                listEl.innerHTML = '<div style="color:#666; padding:12px; font-size:10.5pt; text-align:center;">No locations added yet.</div>';
+                return;
+            }
+            listEl.innerHTML = routePoints.map((pt, idx) => {
+                const color = getPointColor(pt);
+                const selClass = idx === selectedIdx ? 'selected' : '';
+                const coordText = `${pt.lat.toFixed(5)},${pt.lon.toFixed(5)}`;
+                return `<div class="list-item ${selClass}" onclick="selectItem(${idx})">
+                    <span class="dot" style="background:${color};"></span>
+                    <span class="item-desc" title="${pt.desc.replace(/"/g, '&quot;')}">${pt.desc}</span>
+                    <span class="item-coord">${coordText}</span>
+                </div>`;
+            }).join('');
+        }
+
+        function selectItem(idx) {
+            selectedIdx = idx;
+            renderList();
+            updateBlinkTimer();
+            drawMap();
+        }
+
+        function moveSelected(dir) {
+            if (selectedIdx < 0) return;
+            const target = selectedIdx + dir;
+            if (target < 0 || target >= routePoints.length) return;
+            const temp = routePoints[selectedIdx];
+            routePoints[selectedIdx] = routePoints[target];
+            routePoints[target] = temp;
+            selectedIdx = target;
+            refreshAll();
+        }
+
+        function deleteSelected() {
+            if (selectedIdx < 0 || selectedIdx >= routePoints.length) return;
+            routePoints.splice(selectedIdx, 1);
+            if (selectedIdx >= routePoints.length) selectedIdx = routePoints.length - 1;
+            refreshAll();
+        }
+
+        function getSegmentColor(distSinceLastSwap, maxRange) {
+            if (distSinceLastSwap > maxRange) return '#e74c3c';        // Red
+            if (distSinceLastSwap > 0.75 * maxRange) return '#f1c40f'; // Yellow
+            return '#2ecc71';                                          // Green
+        }
+
+        function niceScaleKm(rawKm) {
+            if (rawKm <= 0 || !isFinite(rawKm)) return 1;
+            const exp = Math.floor(Math.log10(rawKm));
+            const base = Math.pow(10, exp);
+            const frac = rawKm / base;
+            if (frac <= 1) return 1 * base;
+            if (frac <= 2) return 2 * base;
+            if (frac <= 5) return 5 * base;
+            return 10 * base;
+        }
+
+        function drawMap() {
+            const canvas = document.getElementById('mapCanvas');
+            const rect = canvas.getBoundingClientRect();
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = Math.max(300, Math.round(rect.width * dpr));
+            canvas.height = Math.max(240, Math.round(rect.height * dpr));
+            const ctx = canvas.getContext('2d');
+            ctx.scale(dpr, dpr);
+
+            const W = canvas.width / dpr;
+            const H = canvas.height / dpr;
+            ctx.clearRect(0, 0, W, H);
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, W, H);
+
+            const scaleBarEl = document.getElementById('scaleBar');
+            const userMaxRange = parseFloat(document.getElementById('maxRangeInput').value) || 25;
+            const isBlinkOn = (performance.now() % 1000) < 700; // 1 cycle/sec (0.7s on / 0.3s off)
+
+            if (routePoints.length === 0) {
+                scaleBarEl.innerText = 'Scale: -- km';
+                return;
+            }
+
+            if (routePoints.length === 1) {
+                const pt = routePoints[0];
+                const isSelected = selectedIdx === 0;
+                if (!isSelected || isBlinkOn) {
+                    ctx.fillStyle = getPointColor(pt);
+                    ctx.beginPath();
+                    ctx.arc(W / 2, H / 2, isSelected ? 8.5 : 7, 0, Math.PI * 2);
+                    ctx.fill();
+                    if (isSelected) {
+                        ctx.strokeStyle = '#ffffff';
+                        ctx.lineWidth = 2;
+                        ctx.beginPath();
+                        ctx.arc(W / 2, H / 2, 13, 0, Math.PI * 2);
+                        ctx.stroke();
+                    }
+                }
+                scaleBarEl.innerText = 'Scale: 1 point (center)';
+                return;
+            }
+
+            let minLat = Infinity, maxLat = -Infinity, minLon = Infinity, maxLon = -Infinity;
+            routePoints.forEach(p => {
+                if (p.lat < minLat) minLat = p.lat;
+                if (p.lat > maxLat) maxLat = p.lat;
+                if (p.lon < minLon) minLon = p.lon;
+                if (p.lon > maxLon) maxLon = p.lon;
+            });
+
+            const midLat = (minLat + maxLat) / 2;
+            const cosLat = Math.cos(midLat * Math.PI / 180);
+            const kmPerDegLat = 110.574;
+            const kmPerDegLon = 111.320 * cosLat;
+
+            const spanKmX = Math.max(0.1, (maxLon - minLon) * kmPerDegLon);
+            const spanKmY = Math.max(0.1, (maxLat - minLat) * kmPerDegLat);
+
+            const pad = 30;
+            const scalePxPerKm = Math.min((W - pad * 2) / spanKmX, (H - pad * 2) / spanKmY);
+            const midLon = (minLon + maxLon) / 2;
+
+            const toXY = (p) => ({
+                x: W / 2 + (p.lon - midLon) * kmPerDegLon * scalePxPerKm,
+                y: H / 2 - (p.lat - midLat) * kmPerDegLat * scalePxPerKm
+            });
+
+            // Draw straight lines with cumulative distance coloring
+            let distSinceLastSwap = 0;
+            ctx.lineWidth = 3;
+            for (let i = 0; i < routePoints.length - 1; i++) {
+                const a = routePoints[i];
+                const b = routePoints[i + 1];
+                if (a.type === 'station') {
+                    distSinceLastSwap = 0;
+                }
+                const segKm = haversineKm(a.lat, a.lon, b.lat, b.lon);
+                distSinceLastSwap += segKm;
+
+                const pA = toXY(a);
+                const pB = toXY(b);
+                ctx.strokeStyle = getSegmentColor(distSinceLastSwap, userMaxRange);
+                ctx.beginPath();
+                ctx.moveTo(pA.x, pA.y);
+                ctx.lineTo(pB.x, pB.y);
+                ctx.stroke();
+
+                if (b.type === 'station') {
+                    distSinceLastSwap = 0;
+                }
+            }
+
+            // Draw points (selected node blinks at 1 cycle/sec)
+            routePoints.forEach((pt, idx) => {
+                const p = toXY(pt);
+                const isSelected = idx === selectedIdx;
+                if (isSelected && !isBlinkOn) return;
+
+                ctx.fillStyle = getPointColor(pt);
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, isSelected ? 8 : (pt.type === 'user' ? 6.5 : 5.5), 0, Math.PI * 2);
+                ctx.fill();
+
+                if (isSelected) {
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, 12.5, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
+            });
+
+            // Draw white kilometer scale bar at bottom of map
+            const targetBarPx = 110;
+            const barKm = niceScaleKm(targetBarPx / scalePxPerKm);
+            const barPx = barKm * scalePxPerKm;
+            const bx = W - pad - barPx;
+            const by = H - 14;
+
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(bx, by - 5);
+            ctx.lineTo(bx, by);
+            ctx.lineTo(bx + barPx, by);
+            ctx.lineTo(bx + barPx, by - 5);
+            ctx.stroke();
+
+            scaleBarEl.innerText = `Scale: ${barKm >= 1 ? barKm.toFixed(0) : barKm.toFixed(2)} km`;
+        }
+
+        function updateDebugAndExport() {
+            let totalKm = 0;
+            for (let i = 0; i < routePoints.length - 1; i++) {
+                totalKm += haversineKm(
+                    routePoints[i].lat, routePoints[i].lon,
+                    routePoints[i + 1].lat, routePoints[i + 1].lon
+                );
+            }
+            const swaps = routePoints.filter(p => p.type === 'station').length;
+            document.getElementById('debugBar').innerText =
+                `TotalRouteKm: ${totalKm.toFixed(2)} km | Swaps: ${swaps}`;
+
+            const urlInput = document.getElementById('gmapUrlInput');
+            const btnCopy = document.getElementById('btnCopyUrl');
+            const btnOpen = document.getElementById('btnOpenGmap');
+
+            if (routePoints.length >= 2) {
+                const coordsPath = routePoints
+                    .map(p => `${p.lat.toFixed(7)},${p.lon.toFixed(7)}`)
+                    .join('/');
+                const gmapUrl = `https://www.google.com/maps/dir/${coordsPath}/data=!4m2!4m1!3e9`;
+                urlInput.value = gmapUrl;
+                btnCopy.disabled = false;
+                btnOpen.disabled = false;
+            } else {
+                urlInput.value = '';
+                btnCopy.disabled = true;
+                btnOpen.disabled = true;
+            }
+        }
+
+        function copyGmapUrl() {
+            const urlInput = document.getElementById('gmapUrlInput');
+            const url = urlInput.value;
+            if (!url) return;
+
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(url).then(() => {
+                    flashCopyButton();
+                }).catch(() => fallbackCopy(urlInput));
+            } else {
+                fallbackCopy(urlInput);
+            }
+        }
+
+        function fallbackCopy(inputEl) {
+            inputEl.select();
+            inputEl.setSelectionRange(0, 99999);
+            try {
+                document.execCommand('copy');
+                flashCopyButton();
+            } catch (e) {
+                alert('Unable to copy automatically. Please select and copy the URL manually.');
+            }
+        }
+
+        function flashCopyButton() {
+            const btn = document.getElementById('btnCopyUrl');
+            const orig = btn.innerText;
+            btn.innerText = 'Copied!';
+            setTimeout(() => { btn.innerText = orig; }, 1500);
+        }
+
+        function openGmapUrl() {
+            const url = document.getElementById('gmapUrlInput').value;
+            if (!url) return;
+            window.open(url, '_blank');
+        }
+
+        function projectOntoSegment(p, a, b) {
+            const cosLat = Math.cos(((a.lat + b.lat) / 2) * Math.PI / 180);
+            const kx = 111.320 * cosLat;
+            const ky = 110.574;
+
+            const bx = (b.lon - a.lon) * kx;
+            const by = (b.lat - a.lat) * ky;
+            const px = (p.lon - a.lon) * kx;
+            const py = (p.lat - a.lat) * ky;
+
+            const ab2 = bx * bx + by * by;
+            if (ab2 === 0) return { t: 0, perpKm: Math.hypot(px, py) };
+            const t = (px * bx + py * by) / ab2;
+            const tClamped = Math.max(0, Math.min(1, t));
+            const cx = tClamped * bx;
+            const cy = tClamped * by;
+            return { t: t, perpKm: Math.hypot(px - cx, py - cy) };
+        }
+
+        function getNetSwapPenalty(unitCount) {
+            if (unitCount > 3) return penaltyFactors.unitGt3;
+            if (unitCount === 3) return penaltyFactors.unit3;
+            if (unitCount === 2) return penaltyFactors.unit2;
+            return penaltyFactors.unit1;
+        }
+
+        // Topological DP solver with widened corridor to include coastal routes around mountains
+        function solveLegWithDP(startPt, endPt, workingRange) {
+            const corridorKm = Math.max(25, workingRange * 1.5);
+
+            const candidates = [];
+            for (let i = 0; i < stations.length; i++) {
+                const s = stations[i];
+                const proj = projectOntoSegment(s, startPt, endPt);
+                if (proj.t > 0.01 && proj.t < 0.99 && proj.perpKm <= corridorKm) {
+                    const dStart = haversineKm(startPt.lat, startPt.lon, s.lat, s.lon);
+                    const dEnd = haversineKm(s.lat, s.lon, endPt.lat, endPt.lon);
+                    if (dStart > 0.08 && dEnd > 0.08) {
+                        candidates.push({
+                            type: 'station',
+                            lat: s.lat,
+                            lon: s.lon,
+                            desc: s.name,
+                            unitCount: s.unitCount,
+                            t: proj.t
+                        });
+                    }
+                }
+            }
+            candidates.sort((a, b) => a.t - b.t);
+
+            // Preserve all sparse stations while capping dense clusters for mobile responsiveness
+            const MAX_NODES = 250;
+            let trimmed = candidates;
+            if (candidates.length > MAX_NODES) {
+                const step = candidates.length / MAX_NODES;
+                trimmed = [];
+                for (let k = 0; k < MAX_NODES; k++) {
+                    trimmed.push(candidates[Math.floor(k * step)]);
+                }
+            }
+
+            const nodes = [startPt, ...trimmed, endPt];
+            const N = nodes.length;
+            const dist = new Array(N).fill(Infinity);
+            const prev = new Array(N).fill(-1);
+            dist[0] = 0;
+
+            for (let u = 0; u < N - 1; u++) {
+                if (dist[u] === Infinity) continue;
+                for (let v = u + 1; v < N; v++) {
+                    const hopKm = haversineKm(nodes[u].lat, nodes[u].lon, nodes[v].lat, nodes[v].lon);
+
+                    // Base distance cost weighted by configured distWeight
+                    let edgeCost = hopKm * penaltyFactors.distWeight;
+
+                    // Combined Net Swap Penalty for intermediate GoStations
+                    if (v !== N - 1) {
+                        edgeCost += getNetSwapPenalty(nodes[v].unitCount);
+                    }
+
+                    // Over-range penalty using configured overRangeFactor
+                    if (hopKm > workingRange) {
+                        edgeCost += (hopKm - workingRange) * penaltyFactors.overRangeFactor;
+                    }
+
+                    if (dist[u] + edgeCost < dist[v]) {
+                        dist[v] = dist[u] + edgeCost;
+                        prev[v] = u;
+                    }
+                }
+            }
+
+            if (dist[N - 1] === Infinity) return null;
+
+            const path = [];
+            let cur = N - 1;
+            while (cur !== -1) {
+                path.unshift(nodes[cur]);
+                cur = prev[cur];
+            }
+
+            let overRangeCount = 0;
+            for (let i = 0; i < path.length - 1; i++) {
+                if (haversineKm(path[i].lat, path[i].lon, path[i + 1].lat, path[i + 1].lon) > workingRange) {
+                    overRangeCount++;
+                }
+            }
+
+            return { path, cost: dist[N - 1], overRangeCount };
+        }
+
+        function runAutoPlanner() {
+            const statusEl = document.getElementById('statusBar');
+            if (!loadStationsFromStorage()) {
+                alert('No GoStation data found. Please import stations in GoStation Radar first.');
+                return;
+            }
+            if (routePoints.length < 2) {
+                alert('Please add at least 2 locations to plan a route.');
+                return;
+            }
+            const userMaxRange = parseFloat(document.getElementById('maxRangeInput').value);
+            if (isNaN(userMaxRange) || userMaxRange <= 0) {
+                alert('Please enter a valid maximum swap range (km).');
+                return;
+            }
+
+            let anchors = routePoints.slice();
+
+            // Replace user-added location with GoStation if distance < 100 m (0.1 km)
+            let snappedCount = 0;
+            anchors = anchors.map(pt => {
+                if (pt.type !== 'user') return pt;
+                let nearest = null;
+                let minD = Infinity;
+                for (let i = 0; i < stations.length; i++) {
+                    const d = haversineKm(pt.lat, pt.lon, stations[i].lat, stations[i].lon);
+                    if (d < minD) {
+                        minD = d;
+                        nearest = stations[i];
+                    }
+                }
+                if (nearest && minD < 0.1) {
+                    snappedCount++;
+                    return {
+                        type: 'station',
+                        lat: nearest.lat,
+                        lon: nearest.lon,
+                        desc: nearest.name,
+                        unitCount: nearest.unitCount
+                    };
+                }
+                return pt;
+            });
+
+            // Solve each leg with fixed workingRange = userMaxRange using topological DP
+            let finalRoute = [anchors[0]];
+            let addedSwaps = 0;
+            let totalOverRange = 0;
+            let totalCost = 0;
+
+            for (let i = 0; i < anchors.length - 1; i++) {
+                const legResult = solveLegWithDP(anchors[i], anchors[i + 1], userMaxRange);
+                if (legResult) {
+                    totalCost += legResult.cost;
+                    totalOverRange += legResult.overRangeCount;
+                    for (let j = 1; j < legResult.path.length; j++) {
+                        finalRoute.push(legResult.path[j]);
+                        if (j < legResult.path.length - 1 && legResult.path[j].type === 'station') {
+                            addedSwaps++;
+                        }
+                    }
+                } else {
+                    finalRoute.push(anchors[i + 1]);
+                    totalOverRange++;
+                }
+            }
+
+            routePoints = finalRoute;
+            selectedIdx = -1;
+            refreshAll();
+
+            statusEl.innerText =
+                `Planned: ${addedSwaps} added (${snappedCount} snapped) | Over-range hops: ${totalOverRange} | Cost: ${totalCost.toFixed(2)}`;
+        }
+    </script>
+</body>
+</html>
