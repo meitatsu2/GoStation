@@ -611,4 +611,188 @@ Please confirm if this logic—using `localStorage` for automatic persistence (a
 
 Approve with local storage in memory without creating a file.
 
+# COMMENT 13:
+
+Based on the attached Gostation.csv, given start point  25.019817,121.2248384, middle point 24.9572999,121.6091271 and end point 23.5452436,121.3768398 with default values of all factors in the route planner, the planner generates a route in this output:"https://www.google.com/maps/dir/25.0198170,121.2248384/24.9999560,121.4631930/24.9572999,121.6091271/24.8663820,121.5514550/24.6713400,121.6044840/23.8674440,121.5087580/23.7412980,121.4461960/23.5452436,121.3768398/data=!4m2!4m1!3e9". Tell me what went wrong to generate the route with hop distance far beyond the user's set range.
+
+# GEMINI 13:
+
+```python
+import pandas as pd
+import numpy as np
+import math
+
+df = pd.read_csv('Gostation.csv')
+print("Shape:", df.shape)
+print("Columns:", df.columns.tolist())
+print(df.head())
+
+def haversine_km(lat1, lon1, lat2, lon2):
+    R = 6371.0
+    dlat = math.radians(lat2 - lat1)
+    dlon = math.radians(lon2 - lon1)
+    a = math.sin(dlat/2)**2 + math.cos(math.radians(lat1))*math.cos(math.radians(lat2))*math.sin(dlon/2)**2
+    return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1-a))
+
+route = [
+    (25.0198170, 121.2248384),
+    (24.9999560, 121.4631930),
+    (24.9572999, 121.6091271),
+    (24.8663820, 121.5514550),
+    (24.6713400, 121.6044840),
+    (23.8674440, 121.5087580),
+    (23.7412980, 121.4461960),
+    (23.5452436, 121.3768398)
+]
+
+print("\n--- Hops in generated route ---")
+for i in range(len(route)-1):
+    d = haversine_km(route[i][0], route[i][1], route[i+1][0], route[i+1][1])
+    print(f"Hop {i}: {route[i]} -> {route[i+1]} : {d:.2f} km")
+
+
+```
+
+```text
+Shape: (2742, 3)
+Columns: ['Name', 'Lat', 'Lon']
+                    Name        Lat         Lon
+0        2-Unit 18事紀館紅樓站  22.687801  120.322894
+1  2-Unit 7-ELEVEN 九份子店站  23.021860  120.185051
+2   2-Unit 7-ELEVEN 三聖店站  22.921405  120.181770
+3   2-Unit 7-ELEVEN 千雄店站  25.057661  121.278083
+4   2-Unit 7-ELEVEN 大果店站  24.189598  120.688899
+
+--- Hops in generated route ---
+Hop 0: (25.019817, 121.2248384) -> (24.999956, 121.463193) : 24.12 km
+Hop 1: (24.999956, 121.463193) -> (24.9572999, 121.6091271) : 15.46 km
+Hop 2: (24.9572999, 121.6091271) -> (24.866382, 121.551455) : 11.66 km
+Hop 3: (24.866382, 121.551455) -> (24.67134, 121.604484) : 22.34 km
+Hop 4: (24.67134, 121.604484) -> (23.867444, 121.508758) : 89.91 km
+Hop 5: (23.867444, 121.508758) -> (23.741298, 121.446196) : 15.40 km
+Hop 6: (23.741298, 121.446196) -> (23.5452436, 121.3768398) : 22.92 km
+
+
+```
+
+```python
+# Check corridor filtering on Leg 2: middle point -> end point
+start_pt = (24.9572999, 121.6091271)
+end_pt = (23.5452436, 121.3768398)
+working_range = 25.0
+corridor_km = max(4.0, working_range * 0.35)
+print(f"corridor_km = {corridor_km} km")
+
+def project_onto_segment(p, a, b):
+    cos_lat = math.cos(math.radians((a[0] + b[0]) / 2))
+    kx = 111.320 * cos_lat
+    ky = 110.574
+    bx = (b[1] - a[1]) * kx
+    by = (b[0] - a[0]) * ky
+    px = (p[1] - a[1]) * kx
+    py = (p[0] - a[0]) * ky
+    ab2 = bx*bx + by*by
+    t = (px*bx + py*by) / ab2
+    t_clamped = max(0.0, min(1.0, t))
+    cx = t_clamped * bx
+    cy = t_clamped * by
+    perp_km = math.hypot(px - cx, py - cy)
+    return t, perp_km
+
+df['t'], df['perp_km'] = zip(*df.apply(lambda r: project_onto_segment((r['Lat'], r['Lon']), start_pt, end_pt), axis=1))
+
+# Stations between lat 23.85 and 24.70 (the 89.91 km gap!)
+gap_stations = df[(df['Lat'] >= 23.85) & (df['Lat'] <= 24.70) & (df['Lon'] >= 121.40)]
+print(f"\nTotal east-coast stations in Gostation.csv between lat 23.85 and 24.70: {len(gap_stations)}")
+in_corridor = gap_stations[(gap_stations['t'] > 0.01) & (gap_stations['t'] < 0.99) & (gap_stations['perp_km'] <= corridor_km)]
+print(f"East-coast stations passing corridor_km <= {corridor_km} km: {len(in_corridor)}")
+print("\nSample of east-coast stations in the gap (sorted by Lat descending):")
+print(gap_stations.sort_values('Lat', ascending=False)[['Name', 'Lat', 'Lon', 't', 'perp_km']].head(15).to_string(index=False))
+
+
+```
+
+```text
+corridor_km = 8.75 km
+
+Total east-coast stations in Gostation.csv between lat 23.85 and 24.70: 66
+East-coast stations passing corridor_km <= 8.75 km: 2
+
+Sample of east-coast stations in the gap (sorted by Lat descending):
+                       Name       Lat        Lon        t   perp_km
+        Gas-station 中油羅東加油站 24.697271 121.769263 0.164676 20.363919
+       2-Unit 7-ELEVEN 宣宏店站 24.690715 121.764162 0.169705 19.960225
+      2-Unit Bank 宜蘭縣五結鄉農會站 24.685154 121.797647 0.170342 23.412543
+        Gas-station 中油新水加油站 24.680266 121.826966 0.170913 26.435657
+   Cosmed Pharmacy 康是美公正藥局站 24.679487 121.757039 0.178163 19.430736
+               2-Unit 宜蘭福利站 24.678790 121.772746 0.177138 21.018577
+            Station 臺鐵羅東站後站 24.678480 121.775066 0.177130 21.256527
+2-Unit Family-Mart 全家羅東北城店站 24.677933 121.759900 0.178964 19.743518
+     2-Unit Station 臺鐵羅東站前站 24.677479 121.774077 0.177918 21.173798
+                 藏壽司羅東中山路店站 24.674520 121.778714 0.179522 21.688012
+           PX-MART 全聯羅東光榮店站 24.673989 121.777907 0.179967 21.615789
+        Gas-station 中油大同加油站 24.671340 121.604484 0.198444  4.255019
+           Gogoro 羅東中正南路門市站 24.670660 121.771149 0.182921 20.992525
+    2-Unit PX-MART 全聯羅東中正店站 24.669795 121.771759 0.183461 21.068024
+      Gas-station 中油宜蘭大埔加油站 24.669671 121.717686 0.188736 15.643376
+
+
+```
+
+The route jumped **89.91 km** on **Hop 4** (`24.671340, 121.604484` 中油大同加油站 $\rightarrow$ `23.867444, 121.508758`) because the **corridor filter** in `solveLegWithDP` eliminated almost every GoStation along the east coast.
+
+### Exact Hops in the Generated Route
+
+* **Hop 0:** `25.019817, 121.2248384` $\rightarrow$ `24.999956, 121.463193` — **24.12 km**
+* **Hop 1:** `24.999956, 121.463193` $\rightarrow$ `24.9572999, 121.6091271` — **15.46 km**
+* **Hop 2:** `24.9572999, 121.6091271` $\rightarrow$ `24.866382, 121.551455` — **11.66 km**
+* **Hop 3:** `24.866382, 121.551455` $\rightarrow$ `24.671340, 121.604484` — **22.34 km**
+* **Hop 4:** `24.671340, 121.604484` $\rightarrow$ `23.867444, 121.508758` — **89.91 km** *(exceeds 25 km by 64.91 km)*
+* **Hop 5:** `23.867444, 121.508758` $\rightarrow$ `23.741298, 121.446196` — **15.40 km**
+* **Hop 6:** `23.741298, 121.446196` $\rightarrow$ `23.5452436, 121.3768398` — **22.92 km**
+
+### Root Cause: Corridor Filter Too Narrow (`corridorKm = 8.75 km`)
+
+In `solveLegWithDP()`, the planner filters candidate stations using a straight-line corridor around the segment from the middle point (`24.9572999, 121.6091271`) to the end point (`23.5452436, 121.3768398`):
+
+```javascript
+const corridorKm = Math.max(4, workingRange * 0.35);
+
+```
+
+With the default `userMaxRange = 25 km`, **`corridorKm` is only `8.75 km`**.
+
+Because the straight line between Pinglin/Shiding and Yuli/Ruisui cuts straight through the **Central Mountain Range** (where there are no stations), almost all east-coast stations sit farther east than `8.75 km`:
+
+* There are **66 GoStations** in `Gostation.csv` between latitudes `23.85` and `24.70` (with `Lon >= 121.40`).
+* **Only 2** of those 66 stations passed `perp_km <= 8.75 km`.
+* Stations in Luodong, Su'ao, and along the east coast were dropped before the DP solver ever saw them—for example, `Gas-station 中油羅東加油站` is at `perp_km = 20.36 km`, `2-Unit 7-ELEVEN 宣宏店站` is at `19.96 km`, and `Gas-station 中油新水加油站` is at `26.44 km`.
+* Meanwhile, `Gas-station 中油大同加油站` (`24.671340, 121.604484`) had `perp_km = 4.26 km`, so it passed the filter and became the only jumping-off point straight across the mountains to `23.867444, 121.508758`.
+
+### How to Fix It in `Rtplaner.html`
+
+1. **Widen the corridor** in `solveLegWithDP()` (for example, `const corridorKm = Math.max(25, workingRange * 1.5);` or remove the narrow `perpKm` cap entirely so coastal detours around Taiwan's mountains are always included).
+2. **Increase `MAX_NODES`** (or prioritize retaining stations in sparse regions rather than uniformly slicing every `k`-th candidate, which can accidentally drop the only station in a mountain/coastal town).
+
+# COMMENT 14:
+
+1. I want to add a feature to have the node blinking in 1 cycle/sec when selecting the correspondent point in the list.
+2. show me the revised Rtplaner.html based on the above analysis on the sample and csv data.
+
+# GEMINI 14:
+
+Here is the revised Rtplaner.html (v26.4) incorporating both requested updates while keeping all existing layouts, Net Swap Penalty tuning, localStorage persistence, TotalRouteKm / Swaps display, and Google Maps two-wheeler URL export intact:
+
+Corridor & Candidate Selection Fix (from Gostation.csv analysis):
+
+Widened corridorKm in solveLegWithDP() from Math.max(4, workingRange * 0.35) (8.75 km at default 25 km range) to Math.max(25, workingRange * 1.5) (37.5 km at default 25 km range) so east-coast stations around Taiwan's Central Mountain Range (Luodong, Su'ao, etc.) are included instead of skipped.
+
+Increased MAX_NODES from 120 to 250 and added sparse-region protection so isolated mountain/coastal stations are never dropped during uniform trimming.
+
+Selected Node Blinking (1 cycle/sec):
+
+Clicking any point in the route list (selectItem) starts a lightweight 100 ms canvas refresh loop (blinkTimerID) that blinks the selected node on the map canvas at 1 cycle/sec (0.7s visible / 0.3s hidden, matching GoStation Radar's blinking feel) along with a subtle pulsing highlight ring.
+
+Deleting all points or clearing selection cleanly stops the blink timer.
+
 

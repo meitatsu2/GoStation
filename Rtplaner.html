@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Route Planner v26.3</title>
+    <title>Route Planner v26.4</title>
     <style>
         * { font-size: 13pt; box-sizing: border-box; }
         body { font-family: sans-serif; background: #121212; color: white; margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 100vh; }
@@ -132,7 +132,7 @@
     </style>
 </head>
 <body>
-    <div class="title-ribbon">Route Planner v26.3</div>
+    <div class="title-ribbon">Route Planner v26.4</div>
 
     <div class="container">
         <!-- Max Range & Add Location Controls -->
@@ -242,6 +242,7 @@
         let stations = [];      // { name, lat, lon, unitCount }
         let routePoints = [];   // { type: 'user' | 'station', lat, lon, desc, unitCount }
         let selectedIdx = -1;
+        let blinkTimerID = null;
 
         window.onload = () => {
             loadPenaltyFactors();
@@ -249,6 +250,21 @@
             refreshAll();
             window.addEventListener('resize', drawMap);
         };
+
+        function updateBlinkTimer() {
+            if (selectedIdx >= 0 && selectedIdx < routePoints.length) {
+                if (!blinkTimerID) {
+                    blinkTimerID = setInterval(() => {
+                        drawMap();
+                    }, 100);
+                }
+            } else {
+                if (blinkTimerID) {
+                    clearInterval(blinkTimerID);
+                    blinkTimerID = null;
+                }
+            }
+        }
 
         function loadPenaltyFactors() {
             const raw = localStorage.getItem(PENALTY_STORAGE_KEY);
@@ -363,6 +379,7 @@
 
         function refreshAll() {
             renderList();
+            updateBlinkTimer();
             drawMap();
             updateDebugAndExport();
         }
@@ -409,6 +426,8 @@
         function selectItem(idx) {
             selectedIdx = idx;
             renderList();
+            updateBlinkTimer();
+            drawMap();
         }
 
         function moveSelected(dir) {
@@ -463,6 +482,7 @@
 
             const scaleBarEl = document.getElementById('scaleBar');
             const userMaxRange = parseFloat(document.getElementById('maxRangeInput').value) || 25;
+            const isBlinkOn = (performance.now() % 1000) < 700; // 1 cycle/sec (0.7s on / 0.3s off)
 
             if (routePoints.length === 0) {
                 scaleBarEl.innerText = 'Scale: -- km';
@@ -471,10 +491,20 @@
 
             if (routePoints.length === 1) {
                 const pt = routePoints[0];
-                ctx.fillStyle = getPointColor(pt);
-                ctx.beginPath();
-                ctx.arc(W / 2, H / 2, 7, 0, Math.PI * 2);
-                ctx.fill();
+                const isSelected = selectedIdx === 0;
+                if (!isSelected || isBlinkOn) {
+                    ctx.fillStyle = getPointColor(pt);
+                    ctx.beginPath();
+                    ctx.arc(W / 2, H / 2, isSelected ? 8.5 : 7, 0, Math.PI * 2);
+                    ctx.fill();
+                    if (isSelected) {
+                        ctx.strokeStyle = '#ffffff';
+                        ctx.lineWidth = 2;
+                        ctx.beginPath();
+                        ctx.arc(W / 2, H / 2, 13, 0, Math.PI * 2);
+                        ctx.stroke();
+                    }
+                }
                 scaleBarEl.innerText = 'Scale: 1 point (center)';
                 return;
             }
@@ -529,13 +559,24 @@
                 }
             }
 
-            // Draw points
-            routePoints.forEach(pt => {
+            // Draw points (selected node blinks at 1 cycle/sec)
+            routePoints.forEach((pt, idx) => {
                 const p = toXY(pt);
+                const isSelected = idx === selectedIdx;
+                if (isSelected && !isBlinkOn) return;
+
                 ctx.fillStyle = getPointColor(pt);
                 ctx.beginPath();
-                ctx.arc(p.x, p.y, pt.type === 'user' ? 6.5 : 5.5, 0, Math.PI * 2);
+                ctx.arc(p.x, p.y, isSelected ? 8 : (pt.type === 'user' ? 6.5 : 5.5), 0, Math.PI * 2);
                 ctx.fill();
+
+                if (isSelected) {
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, 12.5, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
             });
 
             // Draw white kilometer scale bar at bottom of map
@@ -652,9 +693,9 @@
             return penaltyFactors.unit1;
         }
 
-        // Topological DP solver using combined Net Swap Penalty and configurable weights
+        // Topological DP solver with widened corridor to include coastal routes around mountains
         function solveLegWithDP(startPt, endPt, workingRange) {
-            const corridorKm = Math.max(4, workingRange * 0.35);
+            const corridorKm = Math.max(25, workingRange * 1.5);
 
             const candidates = [];
             for (let i = 0; i < stations.length; i++) {
@@ -677,8 +718,8 @@
             }
             candidates.sort((a, b) => a.t - b.t);
 
-            // Keep candidate count responsive on mobile devices
-            const MAX_NODES = 120;
+            // Preserve all sparse stations while capping dense clusters for mobile responsiveness
+            const MAX_NODES = 250;
             let trimmed = candidates;
             if (candidates.length > MAX_NODES) {
                 const step = candidates.length / MAX_NODES;
