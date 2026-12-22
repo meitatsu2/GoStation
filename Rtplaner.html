@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Route Planner v26.1</title>
+    <style>
+        * { font-size: 13pt; box-sizing: border-box; }
+        body { font-family: sans-serif; background: #121212; color: white; margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 100vh; }
+        .title-ribbon { background: #f1c40f; color: #000; height: 35px; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 11pt; }
+        .container { flex: 1; padding: 12px; display: flex; flex-direction: column; gap: 10px; max-width: 800px; width: 100%; margin: 0 auto; }
+
+        .panel { background: #1e1e1e; border: 1px solid #333; border-radius: 6px; padding: 10px; }
+        .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+        label { font-size: 11pt; color: #ccc; }
+        input[type="number"], input[type="text"] {
+            background: #121212; color: #fff; border: 1px solid #444; border-radius: 4px;
+            padding: 8px 10px; font-size: 11pt;
+        }
+        #maxRangeInput { width: 95px; text-align: right; color: #f1c40f; font-weight: bold; }
+        #coordInput { flex: 1.2; min-width: 150px; }
+        #descInput { flex: 1.5; min-width: 140px; }
+
+        button {
+            border: none; border-radius: 5px; font-weight: bold; cursor: pointer;
+            padding: 8px 12px; font-size: 11pt;
+        }
+        #btnAdd { background: #3498db; color: #fff; }
+        #btnAdd:hover { background: #2980b9; }
+
+        .list-wrapper { display: flex; gap: 8px; align-items: stretch; }
+        #routeList {
+            flex: 1; background: #121212; border: 1px solid #444; border-radius: 5px;
+            min-height: 150px; max-height: 260px; overflow-y: auto; padding: 4px;
+        }
+        .list-item {
+            display: flex; align-items: center; gap: 10px; padding: 8px;
+            border-bottom: 1px solid #222; cursor: pointer; font-size: 11pt;
+        }
+        .list-item:last-child { border-bottom: none; }
+        .list-item.selected { background: #2c3e50; outline: 1px solid #f1c40f; }
+        .dot {
+            width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0;
+            display: inline-block; border: 1px solid rgba(255,255,255,0.2);
+        }
+        .item-coord { font-family: monospace; font-size: 10.5pt; color: #ddd; white-space: nowrap; }
+        .item-desc { font-size: 10.5pt; color: #aaa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+
+        .list-controls { display: flex; flex-direction: column; gap: 8px; justify-content: center; width: 48px; }
+        .ctrl-btn { background: #2c3e50; color: #fff; border: 1px solid #34495e; height: 42px; font-size: 13pt; padding: 0; }
+        .ctrl-btn.del { background: #c0392b; border-color: #962d22; }
+
+        #btnAutoPlan {
+            width: 100%; background: #2ecc71; color: #000; padding: 12px;
+            font-size: 12pt; border-radius: 6px; letter-spacing: 0.3px;
+        }
+        #btnAutoPlan:hover { background: #27ae60; }
+        #statusBar { font-size: 10pt; color: #f1c40f; font-family: monospace; text-align: center; min-height: 16px; }
+
+        #mapWrapper {
+            background: #000; border: 1px solid #444; border-radius: 6px;
+            display: flex; flex-direction: column; align-items: center; padding: 8px;
+        }
+        #mapCanvas { background: #000; width: 100%; height: 340px; display: block; }
+        #scaleBar {
+            width: 100%; text-align: center; color: #fff; font-family: monospace;
+            font-size: 10.5pt; padding-top: 6px; border-top: 1px solid #222;
+        }
+
+        .footer {
+            background: #111; padding: 12px; text-align: center; border-top: 1px solid #333;
+            font-size: 10pt; color: #888; line-height: 1.4;
+        }
+    </style>
+</head>
+<body>
+    <div class="title-ribbon">Route Planner v26.1</div>
+
+    <div class="container">
+        <!-- Max Range & Add Location Controls -->
+        <div class="panel">
+            <div class="row" style="margin-bottom: 10px;">
+                <label for="maxRangeInput">Max Swap Range (km):</label>
+                <input type="number" id="maxRangeInput" value="25" min="1" step="0.5" onchange="drawMap()">
+                <span id="stationCountBadge" style="margin-left:auto; font-size:10pt; color:#2ecc71; font-family:monospace;">Stations: 0</span>
+            </div>
+            <div class="row">
+                <input type="text" id="coordInput" placeholder="LAT,LNG (e.g. 25.0478,121.5170)">
+                <input type="text" id="descInput" placeholder="Description">
+                <button id="btnAdd" onclick="addUserLocation()">Add</button>
+            </div>
+        </div>
+
+        <!-- Framed Route List with Up/Down/Delete -->
+        <div class="panel">
+            <div class="list-wrapper">
+                <div id="routeList"></div>
+                <div class="list-controls">
+                    <button class="ctrl-btn" title="Move Up" onclick="moveSelected(-1)">▲</button>
+                    <button class="ctrl-btn" title="Move Down" onclick="moveSelected(1)">▼</button>
+                    <button class="ctrl-btn del" title="Delete" onclick="deleteSelected()">✖</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Auto Planner Trigger -->
+        <button id="btnAutoPlan" onclick="runAutoPlanner()">Auto Plan GoStations</button>
+        <div id="statusBar"></div>
+
+        <!-- Framed Black Map Canvas -->
+        <div id="mapWrapper">
+            <canvas id="mapCanvas" width="760" height="340"></canvas>
+            <div id="scaleBar">Scale: -- km</div>
+        </div>
+    </div>
+
+    <div class="footer">Map data shared from GoStation Radar<br>Produced by Meitatsu / Feb.-2026</div>
+
+    <script>
+        const STORAGE_KEY = 'gostation_radar_buffer_v26_7';
+        let stations = [];      // { name, lat, lon, unitCount }
+        let routePoints = [];   // { type: 'user' | 'station', lat, lon, desc, unitCount }
+        let selectedIdx = -1;
+
+        window.onload = () => {
+            loadStationsFromStorage();
+            drawMap();
+            window.addEventListener('resize', drawMap);
+        };
+
+        function parseUnitCount(name) {
+            const m = (name || '').trim().match(/^(\d+)-Unit/i);
+            return m ? parseInt(m[1], 10) : 1;
+        }
+
+        function loadStationsFromStorage() {
+            const raw = localStorage.getItem(STORAGE_KEY);
+            if (!raw) {
+                stations = [];
+                document.getElementById('stationCountBadge').innerText = 'Stations: 0 (Import in Radar)';
+                return false;
+            }
+            try {
+                const parsed = JSON.parse(raw);
+                stations = parsed
+                    .map(s => ({
+                        name: (s.Name || '').trim(),
+                        lat: parseFloat(s.Lat),
+                        lon: parseFloat(s.Lon),
+                        unitCount: parseUnitCount(s.Name)
+                    }))
+                    .filter(s => !isNaN(s.lat) && !isNaN(s.lon));
+                document.getElementById('stationCountBadge').innerText = `Stations: ${stations.length}`;
+                return stations.length > 0;
+            } catch (e) {
+                stations = [];
+                document.getElementById('stationCountBadge').innerText = 'Stations: Error';
+                return false;
+            }
+        }
+
+        function getPointColor(pt) {
+            if (pt.type === 'user') return '#3498db'; // Blue
+            if (pt.unitCount > 3) return '#ff69b4';   // Pink
+            if (pt.unitCount === 3) return '#f1c40f'; // Yellow
+            if (pt.unitCount === 2) return '#2ecc71'; // Green
+            return '#ffffff';                         // White
+        }
+
+        function haversineKm(lat1, lon1, lat2, lon2) {
+            const R = 6371.0;
+            const toRad = d => d * Math.PI / 180;
+            const dLat = toRad(lat2 - lat1);
+            const dLon = toRad(lon2 - lon1);
+            const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+                      Math.sin(dLon / 2) * Math.sin(dLon / 2);
+            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        }
+
+        function addUserLocation() {
+            const coordStr = document.getElementById('coordInput').value.trim();
+            const desc = document.getElementById('descInput').value.trim() || 'User Point';
+            const parts = coordStr.split(',').map(p => parseFloat(p.trim()));
+            if (parts.length !== 2 || isNaN(parts[0]) || isNaN(parts[1])) {
+                alert('Please enter valid coordinates in LAT,LNG format (e.g. 25.0478,121.5170).');
+                return;
+            }
+            routePoints.push({
+                type: 'user',
+                lat: parts[0],
+                lon: parts[1],
+                desc: desc,
+                unitCount: 0
+            });
+            selectedIdx = routePoints.length - 1;
+            document.getElementById('coordInput').value = '';
+            document.getElementById('descInput').value = '';
+            renderList();
+            drawMap();
+        }
+
+        function renderList() {
+            const listEl = document.getElementById('routeList');
+            if (routePoints.length === 0) {
+                listEl.innerHTML = '<div style="color:#666; padding:12px; font-size:10.5pt; text-align:center;">No locations added yet.</div>';
+                return;
+            }
+            listEl.innerHTML = routePoints.map((pt, idx) => {
+                const color = getPointColor(pt);
+                const selClass = idx === selectedIdx ? 'selected' : '';
+                const coordText = `${pt.lat.toFixed(5)},${pt.lon.toFixed(5)}`;
+                return `<div class="list-item ${selClass}" onclick="selectItem(${idx})">
+                    <span class="dot" style="background:${color};"></span>
+                    <span class="item-coord">${coordText}</span>
+                    <span class="item-desc" title="${pt.desc.replace(/"/g, '&quot;')}">${pt.desc}</span>
+                </div>`;
+            }).join('');
+        }
+
+        function selectItem(idx) {
+            selectedIdx = idx;
+            renderList();
+        }
+
+        function moveSelected(dir) {
+            if (selectedIdx < 0) return;
+            const target = selectedIdx + dir;
+            if (target < 0 || target >= routePoints.length) return;
+            const temp = routePoints[selectedIdx];
+            routePoints[selectedIdx] = routePoints[target];
+            routePoints[target] = temp;
+            selectedIdx = target;
+            renderList();
+            drawMap();
+        }
+
+        function deleteSelected() {
+            if (selectedIdx < 0 || selectedIdx >= routePoints.length) return;
+            routePoints.splice(selectedIdx, 1);
+            if (selectedIdx >= routePoints.length) selectedIdx = routePoints.length - 1;
+            renderList();
+            drawMap();
+        }
+
+        function getSegmentColor(distSinceLastSwap, maxRange) {
+            if (distSinceLastSwap > maxRange) return '#e74c3c';        // Red
+            if (distSinceLastSwap > 0.75 * maxRange) return '#f1c40f'; // Yellow
+            return '#2ecc71';                                          // Green
+        }
+
+        function niceScaleKm(rawKm) {
+            if (rawKm <= 0 || !isFinite(rawKm)) return 1;
+            const exp = Math.floor(Math.log10(rawKm));
+            const base = Math.pow(10, exp);
+            const frac = rawKm / base;
+            if (frac <= 1) return 1 * base;
+            if (frac <= 2) return 2 * base;
+            if (frac <= 5) return 5 * base;
+            return 10 * base;
+        }
+
+        function drawMap() {
+            const canvas = document.getElementById('mapCanvas');
+            const rect = canvas.getBoundingClientRect();
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = Math.max(300, Math.round(rect.width * dpr));
+            canvas.height = Math.max(240, Math.round(rect.height * dpr));
+            const ctx = canvas.getContext('2d');
+            ctx.scale(dpr, dpr);
+
+            const W = canvas.width / dpr;
+            const H = canvas.height / dpr;
+            ctx.clearRect(0, 0, W, H);
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, W, H);
+
+            const scaleBarEl = document.getElementById('scaleBar');
+            const userMaxRange = parseFloat(document.getElementById('maxRangeInput').value) || 25;
+
+            if (routePoints.length === 0) {
+                scaleBarEl.innerText = 'Scale: -- km';
+                return;
+            }
+
+            if (routePoints.length === 1) {
+                const pt = routePoints[0];
+                ctx.fillStyle = getPointColor(pt);
+                ctx.beginPath();
+                ctx.arc(W / 2, H / 2, 7, 0, Math.PI * 2);
+                ctx.fill();
+                scaleBarEl.innerText = 'Scale: 1 point (center)';
+                return;
+            }
+
+            // Equirectangular projection centered on bounding box
+            let minLat = Infinity, maxLat = -Infinity, minLon = Infinity, maxLon = -Infinity;
+            routePoints.forEach(p => {
+                if (p.lat < minLat) minLat = p.lat;
+                if (p.lat > maxLat) maxLat = p.lat;
+                if (p.lon < minLon) minLon = p.lon;
+                if (p.lon > maxLon) maxLon = p.lon;
+            });
+
+            const midLat = (minLat + maxLat) / 2;
+            const cosLat = Math.cos(midLat * Math.PI / 180);
+            const kmPerDegLat = 110.574;
+            const kmPerDegLon = 111.320 * cosLat;
+
+            const spanKmX = Math.max(0.1, (maxLon - minLon) * kmPerDegLon);
+            const spanKmY = Math.max(0.1, (maxLat - minLat) * kmPerDegLat);
+
+            const pad = 30;
+            const scalePxPerKm = Math.min((W - pad * 2) / spanKmX, (H - pad * 2) / spanKmY);
+            const midLon = (minLon + maxLon) / 2;
+
+            const toXY = (p) => ({
+                x: W / 2 + (p.lon - midLon) * kmPerDegLon * scalePxPerKm,
+                y: H / 2 - (p.lat - midLat) * kmPerDegLat * scalePxPerKm
+            });
+
+            // Draw straight lines with cumulative distance coloring (Item 13)
+            let distSinceLastSwap = 0;
+            ctx.lineWidth = 3;
+            for (let i = 0; i < routePoints.length - 1; i++) {
+                const a = routePoints[i];
+                const b = routePoints[i + 1];
+                if (a.type === 'station') {
+                    distSinceLastSwap = 0;
+                }
+                const segKm = haversineKm(a.lat, a.lon, b.lat, b.lon);
+                distSinceLastSwap += segKm;
+
+                const pA = toXY(a);
+                const pB = toXY(b);
+                ctx.strokeStyle = getSegmentColor(distSinceLastSwap, userMaxRange);
+                ctx.beginPath();
+                ctx.moveTo(pA.x, pA.y);
+                ctx.lineTo(pB.x, pB.y);
+                ctx.stroke();
+
+                if (b.type === 'station') {
+                    distSinceLastSwap = 0;
+                }
+            }
+
+            // Draw points
+            routePoints.forEach(pt => {
+                const p = toXY(pt);
+                ctx.fillStyle = getPointColor(pt);
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, pt.type === 'user' ? 6.5 : 5.5, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // Draw white kilometer scale bar at bottom of map (Item 14)
+            const targetBarPx = 110;
+            const barKm = niceScaleKm(targetBarPx / scalePxPerKm);
+            const barPx = barKm * scalePxPerKm;
+            const bx = W - pad - barPx;
+            const by = H - 14;
+
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(bx, by - 5);
+            ctx.lineTo(bx, by);
+            ctx.lineTo(bx + barPx, by);
+            ctx.lineTo(bx + barPx, by - 5);
+            ctx.stroke();
+
+            scaleBarEl.innerText = `Scale: ${barKm >= 1 ? barKm.toFixed(0) : barKm.toFixed(2)} km`;
+        }
+
+        // Point-to-segment distance and projection t in [0,1] (in km)
+        function projectOntoSegment(p, a, b) {
+            const cosLat = Math.cos(((a.lat + b.lat) / 2) * Math.PI / 180);
+            const kx = 111.320 * cosLat;
+            const ky = 110.574;
+
+            const ax = 0, ay = 0;
+            const bx = (b.lon - a.lon) * kx;
+            const by = (b.lat - a.lat) * ky;
+            const px = (p.lon - a.lon) * kx;
+            const py = (p.lat - a.lat) * ky;
+
+            const ab2 = bx * bx + by * by;
+            if (ab2 === 0) return { t: 0, perpKm: Math.hypot(px, py) };
+            let t = (px * bx + py * by) / ab2;
+            const tClamped = Math.max(0, Math.min(1, t));
+            const cx = ax + tClamped * bx;
+            const cy = ay + tClamped * by;
+            return { t: t, perpKm: Math.hypot(px - cx, py - cy) };
+        }
+
+        function solveLegWithDijkstra(startPt, endPt, workingRange, userMaxRange) {
+            const directKm = haversineKm(startPt.lat, startPt.lon, endPt.lat, endPt.lon);
+            const corridorKm = Math.max(4, workingRange * 0.35);
+
+            // Candidate nodes sorted along leg
+            const candidates = [];
+            for (let i = 0; i < stations.length; i++) {
+                const s = stations[i];
+                const proj = projectOntoSegment(s, startPt, endPt);
+                if (proj.t > 0.01 && proj.t < 0.99 && proj.perpKm <= corridorKm) {
+                    const dStart = haversineKm(startPt.lat, startPt.lon, s.lat, s.lon);
+                    const dEnd = haversineKm(s.lat, s.lon, endPt.lat, endPt.lon);
+                    if (dStart > 0.08 && dEnd > 0.08) {
+                        candidates.push({
+                            type: 'station',
+                            lat: s.lat,
+                            lon: s.lon,
+                            desc: s.name,
+                            unitCount: s.unitCount,
+                            t: proj.t
+                        });
+                    }
+                }
+            }
+            candidates.sort((a, b) => a.t - b.t);
+
+            // Keep candidate count fast on mobile if leg spans very densely populated city areas
+            const MAX_NODES = 120;
+            let trimmed = candidates;
+            if (candidates.length > MAX_NODES) {
+                const step = candidates.length / MAX_NODES;
+                trimmed = [];
+                for (let k = 0; k < MAX_NODES; k++) {
+                    trimmed.push(candidates[Math.floor(k * step)]);
+                }
+            }
+
+            const nodes = [startPt, ...trimmed, endPt];
+            const N = nodes.length;
+            const dist = new Array(N).fill(Infinity);
+            const prev = new Array(N).fill(-1);
+            const visited = new Array(N).fill(false);
+            let usedOverRange = false;
+            dist[0] = 0;
+
+            for (let iter = 0; iter < N; iter++) {
+                let u = -1;
+                let best = Infinity;
+                for (let i = 0; i < N; i++) {
+                    if (!visited[i] && dist[i] < best) {
+                        best = dist[i];
+                        u = i;
+                    }
+                }
+                if (u === -1 || u === N - 1) break;
+                visited[u] = true;
+
+                for (let v = u + 1; v < N; v++) {
+                    const hopKm = haversineKm(nodes[u].lat, nodes[u].lon, nodes[v].lat, nodes[v].lon);
+                    if (hopKm > workingRange) continue;
+
+                    // Cost calculation (lower cost = higher score)
+                    let edgeCost = hopKm * 10; // Slight detour penalty
+                    if (v !== N - 1) {
+                        edgeCost += 1000; // Minimize number of GoStations
+                        if (nodes[v].unitCount > 1) {
+                            // Reward multi-unit stations (>1-Unit)
+                            edgeCost -= Math.min(350, (nodes[v].unitCount - 1) * 110);
+                        }
+                    }
+                    if (hopKm > userMaxRange) {
+                        edgeCost += (hopKm - userMaxRange) * 5000; // Penalty for exceeding user range
+                    }
+
+                    if (dist[u] + edgeCost < dist[v]) {
+                        dist[v] = dist[u] + edgeCost;
+                        prev[v] = u;
+                    }
+                }
+            }
+
+            if (dist[N - 1] === Infinity) return null;
+
+            const path = [];
+            let cur = N - 1;
+            while (cur !== -1) {
+                path.unshift(nodes[cur]);
+                cur = prev[cur];
+            }
+            for (let i = 0; i < path.length - 1; i++) {
+                if (haversineKm(path[i].lat, path[i].lon, path[i + 1].lat, path[i + 1].lon) > userMaxRange) {
+                    usedOverRange = true;
+                }
+            }
+            return { path, cost: dist[N - 1], usedOverRange, directKm };
+        }
+
+        function runAutoPlanner() {
+            const statusEl = document.getElementById('statusBar');
+            if (!loadStationsFromStorage()) {
+                alert('No GoStation data found. Please import stations in GoStation Radar first.');
+                return;
+            }
+            if (routePoints.length < 2) {
+                alert('Please add at least 2 locations to plan a route.');
+                return;
+            }
+            const userMaxRange = parseFloat(document.getElementById('maxRangeInput').value);
+            if (isNaN(userMaxRange) || userMaxRange <= 0) {
+                alert('Please enter a valid maximum swap range (km).');
+                return;
+            }
+
+            // Keep user anchors (or previously snapped anchors) and strip auto-inserted stations only if re-running
+            let anchors = routePoints.slice();
+
+            // 15.2 Replace user-added location with GoStation if distance < 100 m (0.1 km)
+            let snappedCount = 0;
+            anchors = anchors.map(pt => {
+                if (pt.type !== 'user') return pt;
+                let nearest = null;
+                let minD = Infinity;
+                for (let i = 0; i < stations.length; i++) {
+                    const d = haversineKm(pt.lat, pt.lon, stations[i].lat, stations[i].lon);
+                    if (d < minD) {
+                        minD = d;
+                        nearest = stations[i];
+                    }
+                }
+                if (nearest && minD < 0.1) {
+                    snappedCount++;
+                    return {
+                        type: 'station',
+                        lat: nearest.lat,
+                        lon: nearest.lon,
+                        desc: nearest.name,
+                        unitCount: nearest.unitCount
+                    };
+                }
+                return pt;
+            });
+
+            // 15.3 & 15.4 Run optimization; expand range by +5% per iteration if no valid path exists
+            let finalRoute = [anchors[0]];
+            let maxEffectiveRange = userMaxRange;
+            let addedSwaps = 0;
+            let hasOverRange = false;
+
+            for (let i = 0; i < anchors.length - 1; i++) {
+                const startPt = anchors[i];
+                const endPt = anchors[i + 1];
+                let workingRange = userMaxRange;
+                let legResult = null;
+
+                for (let attempt = 0; attempt < 25; attempt++) {
+                    legResult = solveLegWithDijkstra(startPt, endPt, workingRange, userMaxRange);
+                    if (legResult) {
+                        if (workingRange > maxEffectiveRange) maxEffectiveRange = workingRange;
+                        if (legResult.usedOverRange) hasOverRange = true;
+                        break;
+                    }
+                    workingRange *= 1.05; // Enlarge by 5% each iteration
+                }
+
+                if (legResult) {
+                    for (let j = 1; j < legResult.path.length; j++) {
+                        finalRoute.push(legResult.path[j]);
+                        if (j < legResult.path.length - 1 && legResult.path[j].type === 'station') {
+                            addedSwaps++;
+                        }
+                    }
+                } else {
+                    // Fallback: direct red link if even after 25 iterations no candidate chain exists
+                    finalRoute.push(endPt);
+                    hasOverRange = true;
+                }
+            }
+
+            routePoints = finalRoute;
+            selectedIdx = -1;
+            renderList();
+            drawMap();
+
+            const rangeMsg = hasOverRange
+                ? `Effective range expanded to ${maxEffectiveRange.toFixed(1)} km (over-range segments in red)`
+                : `All hops within ${userMaxRange.toFixed(1)} km`;
+            statusEl.innerText = `Done: ${snappedCount} snapped, ${addedSwaps} stations added | ${rangeMsg}`;
+        }
+
+        renderList();
+    </script>
+</body>
+</html>
