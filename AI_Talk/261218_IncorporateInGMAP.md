@@ -518,5 +518,97 @@ $$\text{edgeCost}(u \to v) = \text{hopKm} + \text{swapPenalty} + \text{overRange
 
 Please confirm if this logic and Google Maps URL format meet your approval, and I will provide the complete revised `Rtplaner.html` code.
 
+**********************
+
+# COMMENT 11:
+
+Swap penalty shall be combined with multi-unit reward as net swap penalty.
+I want to add a button at bottom of Route Planner for penalty factor tunning. upon clicking the button, a floating window with 'OK' to submit and close the window will be opened to show the factor followed by text box of value row by row:
+
+default value modified as follows:
+
+**Base Distance Cost:
+* `hopKm` (weight = `1.0` — sums directly to `TotalRouteKm`), where the weight in text box.
+
+Net Swap Penalty:
+* `1-Unit`:  = `20` , where '20' in text box (without being led by 'x-unit')
+* `2-Unit`:  = `17`, where '17' in text box
+* `3-Unit`:  = `15` , where '15' in text box
+* `>3-Unit`: = `15` , where '15' in text box
+
+Distance-Over-Range Penalty:
+* If `hopKm > userMaxRange`: **`(hopKm - userMaxRange) * 25`** where '25' in text box
+
+the penalty factors shall be stored in system file to prevent loss by closing the browser.
+
+show me the logic for my approval.
+
+*************
+
+# GEMINI 11:
+
+Here is the logic strategy for adding **Net Swap Penalty** and the **Penalty Factor Tuning** modal with persistent storage to `Rtplaner.html`, for your approval before I generate the complete updated code.
+
+---
+
+### 1. Storage Clarification ("System File" vs. Browser Persistence)
+
+Because `Rtplaner.html` runs as a pure static web app inside a browser (without a local Python/Node backend server), browsers cannot silently write to an arbitrary file on your hard drive without user prompts. To ensure your tuned penalty factors **never get lost when closing the browser**, we can use:
+
+* **Primary (Automatic, Zero-Prompt):** **`localStorage`** (key: `rtplaner_penalty_factors_v1`). Unlike session memory, `localStorage` persists permanently on the device's disk across browser restarts and tab closures.
+* **Optional Backup (Real File on Disk):** Inside the tuning modal, we can optionally include tiny **Export JSON / Import JSON** buttons if you ever want to save/load a physical `.json` config file across different devices (e.g., PC and Android).
+
+---
+
+### 2. Revised Scoring Formula (Combined Net Swap Penalty)
+
+The separate `swapPenalty` (`+10`) and `multiUnitReward` (`-10 / -15 / -20`) are replaced by a single **Net Swap Penalty** lookup:
+
+$$\text{edgeCost}(u \to v) = (\text{hopKm} \times w_{\text{dist}}) + \text{netSwapPenalty}(v) + \text{overRangePenalty}$$
+
+| Factor | Default Value | Editable Text Box? | Logic Applied |
+| --- | --- | --- | --- |
+| **Base Distance Weight** ($w_{\text{dist}}$) | `1.0` | **Yes** | Multiplies every `hopKm` (`hopKm * w_dist`) |
+| **Net Swap Penalty (`1-Unit` / no `x-Unit` prefix)** | `20` | **Yes** | Added when intermediate stop `v` has no `x-Unit` prefix (or `1-Unit`) |
+| **Net Swap Penalty (`2-Unit`)** | `17` | **Yes** | Added when intermediate stop `v` is led by `2-Unit` |
+| **Net Swap Penalty (`3-Unit`)** | `15` | **Yes** | Added when intermediate stop `v` is led by `3-Unit` |
+| **Net Swap Penalty (`>3-Unit`)** | `15` | **Yes** | Added when intermediate stop `v` is led by `4-Unit` or higher |
+| **Over-Range Penalty Factor** | `25` | **Yes** | If `hopKm > userMaxRange`, adds `(hopKm - userMaxRange) * 25` |
+
+*(Note: Because all net swap penalties and weights are non-negative, the topological DP solver remains exact and fast.)*
+
+---
+
+### 3. UI & Modal Workflow
+
+1. **Trigger Button:** Add a **`Penalty Factor Tuning`** button at the bottom of the Route Planner (above the footer, below the Google Maps URL export panel).
+2. **Floating Modal Window:**
+* Styled consistently with your existing dark/modal UI.
+* Displays each factor label followed by its numeric input text box, arranged **row by row** in the exact order above:
+* `Base Distance Weight` `[ 1.0 ]`
+* `1-Unit (or no prefix) Net Swap Penalty` `[ 20 ]`
+* `2-Unit Net Swap Penalty` `[ 17 ]`
+* `3-Unit Net Swap Penalty` `[ 15 ]`
+* `>3-Unit Net Swap Penalty` `[ 15 ]`
+* `Over-Range Penalty Factor` `[ 25 ]`
+
+
+* Includes an **`OK`** button to validate inputs (numbers $\ge 0$), save them to `localStorage`, and close the modal (plus an optional `Reset Defaults` link/button if needed).
+
+
+3. **Startup Behavior:**
+* On `window.onload`, `Rtplaner.html` checks `localStorage` for saved penalty factors.
+* If found, it loads them into memory and populates the modal fields.
+* If not found, it initializes them with your exact default values (`1.0`, `20`, `17`, `15`, `15`, `25`).
+
+
+
+---
+
+Please confirm if this logic—using `localStorage` for automatic persistence (and let me know if you also want Export/Import JSON buttons in the modal)—meets your approval, and I will provide the complete revised `Rtplaner.html` code.
+
+# COMMENT 12:
+
+Approve with local storage in memory without creating a file.
 
 

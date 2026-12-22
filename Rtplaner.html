@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Route Planner v26.2</title>
+    <title>Route Planner v26.3</title>
     <style>
         * { font-size: 13pt; box-sizing: border-box; }
         body { font-family: sans-serif; background: #121212; color: white; margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 100vh; }
@@ -89,6 +89,42 @@
             background: #34495e; color: #7f8c8d; cursor: not-allowed;
         }
 
+        #btnPenaltyTuning {
+            width: 100%; background: #34495e; color: #f1c40f; border: 1px solid #4a6278;
+            padding: 10px; font-size: 11pt; border-radius: 6px;
+        }
+        #btnPenaltyTuning:hover { background: #3d566e; }
+
+        /* Penalty Factor Tuning Modal */
+        #penaltyModal {
+            display: none; position: fixed; z-index: 1000; left: 0; top: 0;
+            width: 100%; height: 100%; background: rgba(0, 0, 0, 0.85);
+            align-items: center; justify-content: center; padding: 16px;
+        }
+        .modal-card {
+            background: #1e1e1e; border: 1px solid #f1c40f; border-radius: 8px;
+            padding: 16px; width: 100%; max-width: 440px;
+            display: flex; flex-direction: column; gap: 10px;
+        }
+        .modal-title {
+            font-size: 12pt; font-weight: bold; color: #f1c40f;
+            border-bottom: 1px solid #333; padding-bottom: 8px; text-align: center;
+        }
+        .factor-row {
+            display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        }
+        .factor-row label { font-size: 10.5pt; color: #ddd; flex: 1; }
+        .factor-row input[type="number"] {
+            width: 100px; text-align: right; color: #2ecc71; font-weight: bold;
+        }
+        .modal-actions {
+            display: flex; gap: 8px; margin-top: 6px; border-top: 1px solid #333; padding-top: 10px;
+        }
+        #btnPenaltyOk { flex: 1; background: #2ecc71; color: #000; padding: 10px; }
+        #btnPenaltyOk:hover { background: #27ae60; }
+        #btnPenaltyReset { background: #7f8c8d; color: #fff; padding: 10px; }
+        #btnPenaltyReset:hover { background: #95a5a6; }
+
         .footer {
             background: #111; padding: 12px; text-align: center; border-top: 1px solid #333;
             font-size: 10pt; color: #888; line-height: 1.4;
@@ -96,7 +132,7 @@
     </style>
 </head>
 <body>
-    <div class="title-ribbon">Route Planner v26.2</div>
+    <div class="title-ribbon">Route Planner v26.3</div>
 
     <div class="container">
         <!-- Max Range & Add Location Controls -->
@@ -147,21 +183,133 @@
                 <button id="btnOpenGmap" disabled onclick="openGmapUrl()">Open in Google Maps</button>
             </div>
         </div>
+
+        <!-- Penalty Factor Tuning Button -->
+        <button id="btnPenaltyTuning" onclick="openPenaltyModal()">Penalty Factor Tuning</button>
+    </div>
+
+    <!-- Penalty Factor Tuning Modal -->
+    <div id="penaltyModal">
+        <div class="modal-card">
+            <div class="modal-title">Penalty Factor Tuning</div>
+            <div class="factor-row">
+                <label for="pfDistWeight">Base Distance Weight:</label>
+                <input type="number" id="pfDistWeight" step="0.1" min="0">
+            </div>
+            <div class="factor-row">
+                <label for="pfUnit1">1-Unit (or no prefix) Net Swap Penalty:</label>
+                <input type="number" id="pfUnit1" step="1" min="0">
+            </div>
+            <div class="factor-row">
+                <label for="pfUnit2">2-Unit Net Swap Penalty:</label>
+                <input type="number" id="pfUnit2" step="1" min="0">
+            </div>
+            <div class="factor-row">
+                <label for="pfUnit3">3-Unit Net Swap Penalty:</label>
+                <input type="number" id="pfUnit3" step="1" min="0">
+            </div>
+            <div class="factor-row">
+                <label for="pfUnitGt3">&gt;3-Unit Net Swap Penalty:</label>
+                <input type="number" id="pfUnitGt3" step="1" min="0">
+            </div>
+            <div class="factor-row">
+                <label for="pfOverRange">Over-Range Penalty Factor:</label>
+                <input type="number" id="pfOverRange" step="1" min="0">
+            </div>
+            <div class="modal-actions">
+                <button id="btnPenaltyReset" onclick="resetPenaltyDefaults()">Reset</button>
+                <button id="btnPenaltyOk" onclick="savePenaltyModal()">OK</button>
+            </div>
+        </div>
     </div>
 
     <div class="footer">Map data shared from GoStation Radar<br>Produced by Meitatsu / Feb.-2026</div>
 
     <script>
         const STORAGE_KEY = 'gostation_radar_buffer_v26_7';
+        const PENALTY_STORAGE_KEY = 'rtplaner_penalty_factors_v1';
+
+        const DEFAULT_PENALTIES = {
+            distWeight: 1.0,
+            unit1: 20,
+            unit2: 17,
+            unit3: 15,
+            unitGt3: 15,
+            overRangeFactor: 25
+        };
+
+        let penaltyFactors = { ...DEFAULT_PENALTIES };
         let stations = [];      // { name, lat, lon, unitCount }
         let routePoints = [];   // { type: 'user' | 'station', lat, lon, desc, unitCount }
         let selectedIdx = -1;
 
         window.onload = () => {
+            loadPenaltyFactors();
             loadStationsFromStorage();
             refreshAll();
             window.addEventListener('resize', drawMap);
         };
+
+        function loadPenaltyFactors() {
+            const raw = localStorage.getItem(PENALTY_STORAGE_KEY);
+            if (!raw) {
+                penaltyFactors = { ...DEFAULT_PENALTIES };
+                return;
+            }
+            try {
+                const parsed = JSON.parse(raw);
+                penaltyFactors = {
+                    distWeight: isFinite(parseFloat(parsed.distWeight)) && parseFloat(parsed.distWeight) >= 0 ? parseFloat(parsed.distWeight) : DEFAULT_PENALTIES.distWeight,
+                    unit1: isFinite(parseFloat(parsed.unit1)) && parseFloat(parsed.unit1) >= 0 ? parseFloat(parsed.unit1) : DEFAULT_PENALTIES.unit1,
+                    unit2: isFinite(parseFloat(parsed.unit2)) && parseFloat(parsed.unit2) >= 0 ? parseFloat(parsed.unit2) : DEFAULT_PENALTIES.unit2,
+                    unit3: isFinite(parseFloat(parsed.unit3)) && parseFloat(parsed.unit3) >= 0 ? parseFloat(parsed.unit3) : DEFAULT_PENALTIES.unit3,
+                    unitGt3: isFinite(parseFloat(parsed.unitGt3)) && parseFloat(parsed.unitGt3) >= 0 ? parseFloat(parsed.unitGt3) : DEFAULT_PENALTIES.unitGt3,
+                    overRangeFactor: isFinite(parseFloat(parsed.overRangeFactor)) && parseFloat(parsed.overRangeFactor) >= 0 ? parseFloat(parsed.overRangeFactor) : DEFAULT_PENALTIES.overRangeFactor
+                };
+            } catch (e) {
+                penaltyFactors = { ...DEFAULT_PENALTIES };
+            }
+        }
+
+        function openPenaltyModal() {
+            document.getElementById('pfDistWeight').value = penaltyFactors.distWeight;
+            document.getElementById('pfUnit1').value = penaltyFactors.unit1;
+            document.getElementById('pfUnit2').value = penaltyFactors.unit2;
+            document.getElementById('pfUnit3').value = penaltyFactors.unit3;
+            document.getElementById('pfUnitGt3').value = penaltyFactors.unitGt3;
+            document.getElementById('pfOverRange').value = penaltyFactors.overRangeFactor;
+            document.getElementById('penaltyModal').style.display = 'flex';
+        }
+
+        function resetPenaltyDefaults() {
+            document.getElementById('pfDistWeight').value = DEFAULT_PENALTIES.distWeight;
+            document.getElementById('pfUnit1').value = DEFAULT_PENALTIES.unit1;
+            document.getElementById('pfUnit2').value = DEFAULT_PENALTIES.unit2;
+            document.getElementById('pfUnit3').value = DEFAULT_PENALTIES.unit3;
+            document.getElementById('pfUnitGt3').value = DEFAULT_PENALTIES.unitGt3;
+            document.getElementById('pfOverRange').value = DEFAULT_PENALTIES.overRangeFactor;
+        }
+
+        function savePenaltyModal() {
+            const distWeight = parseFloat(document.getElementById('pfDistWeight').value);
+            const unit1 = parseFloat(document.getElementById('pfUnit1').value);
+            const unit2 = parseFloat(document.getElementById('pfUnit2').value);
+            const unit3 = parseFloat(document.getElementById('pfUnit3').value);
+            const unitGt3 = parseFloat(document.getElementById('pfUnitGt3').value);
+            const overRangeFactor = parseFloat(document.getElementById('pfOverRange').value);
+
+            const vals = [distWeight, unit1, unit2, unit3, unitGt3, overRangeFactor];
+            if (vals.some(v => isNaN(v) || v < 0)) {
+                alert('Please enter valid non-negative numbers for all penalty factors.');
+                return;
+            }
+
+            penaltyFactors = { distWeight, unit1, unit2, unit3, unitGt3, overRangeFactor };
+            localStorage.setItem(PENALTY_STORAGE_KEY, JSON.stringify(penaltyFactors));
+            document.getElementById('penaltyModal').style.display = 'none';
+            document.getElementById('statusBar').innerText =
+                `Penalty factors saved (W:${distWeight}, 1U:${unit1}, 2U:${unit2}, 3U:${unit3}, >3U:${unitGt3}, Over:${overRangeFactor})`;
+        }
 
         function parseUnitCount(name) {
             const m = (name || '').trim().match(/^(\d+)-Unit/i);
@@ -356,7 +504,7 @@
                 y: H / 2 - (p.lat - midLat) * kmPerDegLat * scalePxPerKm
             });
 
-            // Draw straight lines with cumulative distance coloring (Item 13)
+            // Draw straight lines with cumulative distance coloring
             let distSinceLastSwap = 0;
             ctx.lineWidth = 3;
             for (let i = 0; i < routePoints.length - 1; i++) {
@@ -497,14 +645,14 @@
             return { t: t, perpKm: Math.hypot(px - cx, py - cy) };
         }
 
-        function getMultiUnitReward(unitCount) {
-            if (unitCount > 3) return 20;
-            if (unitCount === 3) return 15;
-            if (unitCount === 2) return 10;
-            return 0;
+        function getNetSwapPenalty(unitCount) {
+            if (unitCount > 3) return penaltyFactors.unitGt3;
+            if (unitCount === 3) return penaltyFactors.unit3;
+            if (unitCount === 2) return penaltyFactors.unit2;
+            return penaltyFactors.unit1;
         }
 
-        // Topological DP solver (exact optimal path even with negative edge costs)
+        // Topological DP solver using combined Net Swap Penalty and configurable weights
         function solveLegWithDP(startPt, endPt, workingRange) {
             const corridorKm = Math.max(4, workingRange * 0.35);
 
@@ -551,18 +699,17 @@
                 for (let v = u + 1; v < N; v++) {
                     const hopKm = haversineKm(nodes[u].lat, nodes[u].lon, nodes[v].lat, nodes[v].lon);
 
-                    // Base distance cost = hopKm (sums to TotalRouteKm)
-                    let edgeCost = hopKm;
+                    // Base distance cost weighted by configured distWeight
+                    let edgeCost = hopKm * penaltyFactors.distWeight;
 
-                    // Swap penalty restored (= 10) for intermediate GoStations
+                    // Combined Net Swap Penalty for intermediate GoStations
                     if (v !== N - 1) {
-                        edgeCost += 10;
-                        edgeCost -= getMultiUnitReward(nodes[v].unitCount);
+                        edgeCost += getNetSwapPenalty(nodes[v].unitCount);
                     }
 
-                    // Over-range penalty (allows bridging gaps and backtracking alternative branches)
+                    // Over-range penalty using configured overRangeFactor
                     if (hopKm > workingRange) {
-                        edgeCost += (hopKm - workingRange) * 20;
+                        edgeCost += (hopKm - workingRange) * penaltyFactors.overRangeFactor;
                     }
 
                     if (dist[u] + edgeCost < dist[v]) {
