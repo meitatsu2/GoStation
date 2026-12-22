@@ -328,3 +328,195 @@ In **`handleAccept()`**, call `updatePlannerButton();` right after adding `.read
 
 Provide the complete Rtplaner.html code incorporating all approved logic including populating the GoStation name into Description.
 
+******************
+
+# COMMENT 08:
+
+the basic logic on routing will be revised as follows:
+
+3. **Step 3 — Scored Shortest-Path Search (Dijkstra / Dynamic Programming, Items 15.3–15.4):**
+* Instead of greedy jumps (which can miss multi-unit stations or paint itself into a corner), run a **Dijkstra search** over the directed graph for each leg, where edges only move forward along the route.
+* **Scoring Function (minimizing cost = maximizing score):**
+* remove **Swap penalty**
+* **Multi-unit reward (Item 15.3):** Subtract a bonus for stations with `unitCount > 1` (e.g., `2-Unit`: `-10`, `3-Unit`: `-15`, `>3-Unit`: `-20`), naturally preferring larger stations when two options are close.
+* **Distance-over-range penalty (Item 15.4):** If a hop exceeds `activeRange`, add a heavy quadratic/linear penalty proportional to the excess distance (`excessKm * 20`).
+* Instead of '**Detour penalty:** Add slight cost for total extra distance (`hopKm * 10`) so the route stays tight and direct.'
+
+I will consider the basic penalty score= TotalRouteKm (the longer the higher without weight)
+
+4. Remove the logic 'Iterative 5% Range Expansion Fallback (Item 15.4)'
+do as the following logic:
+* Apply `workingRange = userMaxRange`.
+* Run the search. If any segment cannot be connected within `workingRange`, select one shortest distance, over workingRange, to the next point to complete the route with penalty. 
+* try different route from starting points, such as selecting other less preferred legs in previous points and re-run the search. 
+* Choose the resulting route with the **highest total score** (lowest total cost), insert the chosen GoStations into the list between the user's waypoints, and report a compact status badge (e.g., `Planned: 4 swaps | Effective range: 25.0 km`).
+
+Show me the revised logic with any recommended ideas for my approval before providing the revised complete code.
+
+*********************
+
+# GEMINI 09:
+
+Here is the revised routing logic incorporating your updated scoring function and fallback strategy, for your approval before I generate the updated `Rtplaner.html` code.
+
+---
+
+### Revised Step 3 — Scored Shortest-Path Search (Dijkstra)
+
+For each leg (`startPt` $\rightarrow$ `endPt`) between consecutive user anchors, we build a forward-moving directed graph over the corridor-filtered GoStations (`nodes = [startPt, ...candidates, endPt]`).
+
+#### 1. New Edge Cost Formula (Minimizing Cost = Maximizing Score)
+
+Every edge from node `u` to node `v` (length = `hopKm`) is scored strictly as:
+
+$$\text{edgeCost}(u \to v) = \text{hopKm} + \text{overRangePenalty} - \text{multiUnitReward}$$
+
+* **Base Distance Cost (replaces old `hopKm * 10`):**
+* `hopKm` (weight = **1.0**). Because total cost sums `hopKm` across all hops in the leg, the base penalty equals **`TotalRouteKm`** directly.
+
+
+* **Swap Penalty:**
+* **Removed** (`0`). The algorithm no longer penalizes adding extra swaps.
+
+
+* **Multi-Unit Reward (applied when destination node `v` is a GoStation):**
+* `2-Unit`: **`-10`**
+* `3-Unit`: **`-15`**
+* `>3-Unit` (`4-Unit`+): **`-20`**
+* `1-Unit` / standard: **`0`**
+
+
+* **Distance-Over-Range Penalty:**
+* If `hopKm <= userMaxRange`: **`0`**
+* If `hopKm > userMaxRange`: **`(hopKm - userMaxRange) * 20`**
+
+
+
+#### 2. New Fallback & Alternative Route Search (Replaces 5% Range Expansion)
+
+* **`workingRange = userMaxRange`** (fixed; no iterative +5% expansion).
+* **Complete Graph With Over-Range Bridges:**
+* Because Dijkstra can explore *all* forward edges simultaneously, allowing edges with `hopKm > userMaxRange` (with the `excessKm * 20` penalty attached) lets Dijkstra automatically:
+1. Bridge any gap that cannot be crossed within `userMaxRange` using the shortest available over-range hop.
+2. **Simultaneously backtrack/try alternative earlier branches:** If taking a less-preferred earlier station avoids a large over-range penalty later (resulting in a lower total cost), Dijkstra **automatically discovers and selects that alternative route** without needing a separate manual re-run loop.
+
+
+
+
+* **Optional Top-K Visual / Debug Note:**
+* If you want to verify that alternative routes were evaluated, the status badge can report the final `TotalRouteKm`, `swaps`, `over-range count`, and `total score` (e.g., `Planned: 3 swaps | 48.2 km | 1 over-range | Cost: 63.4`).
+
+
+
+---
+
+### Two Important Recommendations to Prevent Unexpected Behavior
+
+1. **Prevent Negative Edge Weights (for Dijkstra):**
+* Because a `>3-Unit` reward is **`-20`** and a short hop inside a city might only be `0.5 km` (`hopKm = 0.5`), the raw `edgeCost` would be **`-19.5`**.
+* Standard **Dijkstra** requires non-negative edge weights, otherwise it can skip shorter paths.
+* **Fix (Zero Impact on Your Formula):** Since our graph is a **strictly forward-moving DAG** (nodes are sorted by projection `t` from `startPt` to `endPt`, edges only go `u -> v` where `v > u`), we replace the standard Dijkstra priority loop with **topological Dynamic Programming (simple `for u = 0..N-1` / `for v = u+1..N-1`)**. It gives the **exact mathematically optimal lowest-cost path even with negative edge costs**, runs faster than Dijkstra, and requires zero shifting of your `-10 / -15 / -20` rewards.
+
+
+2. **Prevent "Detour-Hunting" for Free Multi-Unit Rewards:**
+* With `swap penalty = 0` and `multiUnitReward = -20`, if the reward is larger than the extra distance of detouring, the planner could happily zig-zag across a city stopping at *every* `>3-Unit` station it passes just to farm `-20` points per stop!
+* **Recommended Guardrail:** Only apply the `-10 / -15 / -20` multi-unit reward if you actually want maximum-capacity stations favored along a natural path—OR add a tiny detour/efficiency check (for example, keep edges moving strictly forward with `hopKm >= 2.0 km` unless the hop is directly to `endPt`, or reduce the reward slightly if zig-zagging appears during testing).
+* Let me know if you want the **exact raw `-10 / -15 / -20` rewards** as written, or with the `hopKm >= 2.0 km` spacing guardrail enabled.
+
+
+
+---
+
+Please confirm if this revised logic (using topological DP to handle negative weights cleanly, and whether you'd like the anti-zig-zag guardrail) is approved, and I will provide the updated complete `Rtplaner.html` code.
+
+*********************
+
+# COMMENT 10:
+
+1. top-K Visual/Debug Note shall be shown under the frame of map: TotalRouteKm and swaps.
+2. I would like to restore swap penalty= 10
+3. I want to add a text box which the route data in the format of google map is exported to. like the example "https://www.google.com/maps/dir/25.0230677,121.2245691/Shiding+Wulu+God+of+Wealth+Temple,+No.+20%E4%B9%8B1%E8%99%9F%E5%A4%A7%E6%B9%96%E6%A0%BC%E8%B7%AF+Yongding+Village,+Shiding+District,+New+Taipei+City,+223/23.4369534,121.3526962/@24.2385504,120.2232018,8z/data=!3m1!4b1!4m11!4m10!1m1!4e1!1m5!1m1!1s0x345d546b7deb8f69:0xe266f5afd9a6d973!2m2!1d121.6974531!2d25.0170589!1m0!3e9?authuser=0&entry=ttu&g_ep=EgoyMDI2MTIxNi4wIKXMDSoASAFQAw%3D%3D" for two-wheeler. this text box shall be able to make copy for the user to paste on URL bar in the browser.
+please parse the format of the example and give correct format so that the generated route data can be used in google map.
+4. Show me the logic for my approval before I request to provide the complete revised code.
+
+*******************
+
+# GEMINI 10:
+
+Here is the revised logic incorporating your updates—including the parsed **Google Maps two-wheeler route URL format**—for your approval before I generate the complete updated `Rtplaner.html` code.
+
+---
+
+### 1. Parsing Your Google Maps Two-Wheeler URL Example
+
+Breaking down your sample URL:
+
+```text
+https://www.google.com/maps/dir/25.0230677,121.2245691/Shiding+Wulu.../23.4369534,121.3526962/@24.2385504,120.2232018,8z/data=!3m1!4b1!4m11!4m10!1m1!4e1!1m5!1m1!1s0x...:0x...!2m2!1d121.697!2d25.017!1m0!3e9?authuser=0&entry=ttu...
+
+```
+
+| URL Component | Meaning | Needed When Generating? |
+| --- | --- | --- |
+| `[https://www.google.com/maps/dir/](https://www.google.com/maps/dir/)` | Google Maps Directions base path | **Yes** |
+| `lat1,lon1/lat2,lon2/.../latN,lonN/` | Sequential origin, waypoints, and destination (`LAT,LNG`) | **Yes** — using exact `lat,lon` avoids place-ID lookups |
+| `@24.2385504,120.2232018,8z/` | Current viewport center and zoom level | **No** — Google Maps auto-fits the route |
+| `!1m1!4e1`, `!1m5!...!1s0x...` | Internal place IDs / pin metadata for named temples or POIs | **No** — only needed when referencing a Google Place ID instead of coordinates |
+| **`/data=!4m2!4m1!3e9`** | **`!3e9` explicitly sets travel mode to Two-Wheeler (scooter/motorcycle)** | **Yes** — critical for Taiwan scooter routing |
+| `?authuser=0&entry=ttu&g_ep=...` | Browser session & tracking parameters | **No** — optional and unnecessary |
+
+**Clean Generated Format (works on desktop & Android browsers):**
+
+```text
+https://www.google.com/maps/dir/LAT1,LON1/LAT2,LON2/.../LATN,LONN/data=!4m2!4m1!3e9
+
+```
+
+* Every point in `routePoints` is appended in exact journey sequence as `lat.toFixed(7),lon.toFixed(7)`.
+* If you add, delete, reorder (`▲`/`▼`), or run **Auto Plan**, the URL in the text box updates automatically.
+
+---
+
+### 2. Revised Scoring Function (Topological DP)
+
+Because nodes along each leg are ordered strictly forward (`u < v`), topological Dynamic Programming guarantees the exact optimal lowest-cost path even with negative edge weights from multi-unit rewards:
+
+$$\text{edgeCost}(u \to v) = \text{hopKm} + \text{swapPenalty} + \text{overRangePenalty} - \text{multiUnitReward}$$
+
+* **Base Distance Cost:** `hopKm` (weight = `1.0` — sums directly to `TotalRouteKm`).
+* **Swap Penalty (Restored):** **`+10`** whenever destination node `v` is an intermediate GoStation (`v !== N - 1`).
+* **Multi-Unit Reward (when `v` is a GoStation):**
+* `2-Unit`: **`-10`** (net swap penalty = `0`)
+* `3-Unit`: **`-15`** (net swap bonus = `-5`)
+* `>3-Unit`: **`-20`** (net swap bonus = `-10`)
+* `1-Unit`: **`0`** (net swap penalty = `+10`)
+
+
+* **Distance-Over-Range Penalty:**
+* If `hopKm <= userMaxRange`: **`0`**
+* If `hopKm > userMaxRange`: **`(hopKm - userMaxRange) * 20`**
+
+
+* **Fallback Logic:** No iterative 5% range expansion. Edges longer than `userMaxRange` remain allowed with the `excessKm * 20` penalty so the DP solver automatically finds the shortest bridge—or backtracks to an alternative earlier station—with the lowest total cost.
+
+---
+
+### 3. New UI Elements Under the Map Frame
+
+1. **Debug / Route Info Bar (directly below `#scaleBar` inside/under the map frame):**
+* Displays **`TotalRouteKm`** (sum of straight-line segment distances across the route) and **`swaps`** (count of GoStation stops in the route), updating on every add/delete/reorder/auto-plan.
+* Example: `TotalRouteKm: 48.25 km | Swaps: 3`
+
+
+2. **Google Maps Export Box (directly below the debug bar):**
+* A read-only `<input type="text">` (or compact `<textarea>`) containing the generated two-wheeler Google Maps URL.
+* Paired with a **`Copy`** button using `navigator.clipboard.writeText(...)` (with a `select()` + `execCommand('copy')` fallback for older mobile browsers) so you can copy and paste it straight into your browser address bar.
+
+
+
+---
+
+Please confirm if this logic and Google Maps URL format meet your approval, and I will provide the complete revised `Rtplaner.html` code.
+
+
+
