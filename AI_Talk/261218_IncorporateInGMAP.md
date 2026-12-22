@@ -795,4 +795,7 @@ Clicking any point in the route list (selectItem) starts a lightweight 100 ms ca
 
 Deleting all points or clearing selection cleanly stops the blink timer.
 
+# COMMENT 15:
+
+I want to add a FILE menu at left of 'max swap range' with import/export function to import or export the coordinates and description to or from the list in csv file in the layout of 'Name,Lat,Lon'.
 

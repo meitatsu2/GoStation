@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Route Planner v26.4</title>
+    <title>Route Planner v26.5</title>
     <style>
         * { font-size: 13pt; box-sizing: border-box; }
         body { font-family: sans-serif; background: #121212; color: white; margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 100vh; }
@@ -27,6 +27,25 @@
         }
         #btnAdd { background: #3498db; color: #fff; }
         #btnAdd:hover { background: #2980b9; }
+
+        /* FILE Menu Dropdown */
+        .file-menu { position: relative; display: inline-block; }
+        #btnFileMenu { background: #2c3e50; color: #f1c40f; border: 1px solid #4a6278; padding: 8px 12px; font-size: 11pt; }
+        #btnFileMenu:hover { background: #3d566e; }
+        .file-dropdown {
+            display: none; position: absolute; left: 0; top: calc(100% + 4px);
+            background: #2c3e50; border: 1px solid #f1c40f; border-radius: 5px;
+            min-width: 145px; z-index: 500; overflow: hidden;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.6);
+        }
+        .file-dropdown.open { display: block; }
+        .file-dropdown button {
+            width: 100%; text-align: left; background: transparent; color: #fff;
+            border-radius: 0; padding: 10px 12px; font-size: 10.5pt; font-weight: normal;
+            border-bottom: 1px solid #3d566e;
+        }
+        .file-dropdown button:last-child { border-bottom: none; }
+        .file-dropdown button:hover { background: #34495e; color: #f1c40f; }
 
         .list-wrapper { display: flex; gap: 8px; align-items: stretch; }
         #routeList {
@@ -132,12 +151,20 @@
     </style>
 </head>
 <body>
-    <div class="title-ribbon">Route Planner v26.4</div>
+    <div class="title-ribbon">Route Planner v26.5</div>
 
     <div class="container">
-        <!-- Max Range & Add Location Controls -->
+        <!-- FILE Menu, Max Range & Add Location Controls -->
         <div class="panel">
             <div class="row" style="margin-bottom: 10px;">
+                <div class="file-menu">
+                    <button id="btnFileMenu" onclick="toggleFileMenu(event)">FILE ▾</button>
+                    <div id="fileDropdown" class="file-dropdown">
+                        <button onclick="triggerImportCsv()">Import CSV</button>
+                        <button onclick="exportRouteCsv()">Export CSV</button>
+                    </div>
+                    <input type="file" id="csvFileInput" accept=".csv,text/csv" style="display:none;" onchange="handleCsvFileSelected(event)">
+                </div>
                 <label for="maxRangeInput">Max Swap Range (km):</label>
                 <input type="number" id="maxRangeInput" value="25" min="1" step="0.5" onchange="refreshAll()">
                 <span id="stationCountBadge" style="margin-left:auto; font-size:10pt; color:#2ecc71; font-family:monospace;">Stations: 0</span>
@@ -249,7 +276,148 @@
             loadStationsFromStorage();
             refreshAll();
             window.addEventListener('resize', drawMap);
+            document.addEventListener('click', (e) => {
+                if (!e.target.closest('.file-menu')) {
+                    document.getElementById('fileDropdown').classList.remove('open');
+                }
+            });
         };
+
+        /* FILE Menu: Import / Export CSV (Name,Lat,Lon) */
+        function toggleFileMenu(e) {
+            e.stopPropagation();
+            document.getElementById('fileDropdown').classList.toggle('open');
+        }
+
+        function triggerImportCsv() {
+            document.getElementById('fileDropdown').classList.remove('open');
+            const input = document.getElementById('csvFileInput');
+            input.value = '';
+            input.click();
+        }
+
+        function parseCsvLine(line) {
+            const result = [];
+            let current = '';
+            let inQuotes = false;
+            for (let i = 0; i < line.length; i++) {
+                const ch = line[i];
+                if (ch === '"') {
+                    if (inQuotes && line[i + 1] === '"') {
+                        current += '"';
+                        i++;
+                    } else {
+                        inQuotes = !inQuotes;
+                    }
+                } else if (ch === ',' && !inQuotes) {
+                    result.push(current.trim());
+                    current = '';
+                } else {
+                    current += ch;
+                }
+            }
+            result.push(current.trim());
+            return result;
+        }
+
+        function handleCsvFileSelected(e) {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                const text = ev.target.result || '';
+                const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0);
+                if (lines.length === 0) {
+                    alert('CSV file is empty.');
+                    return;
+                }
+
+                // Skip header if first row doesn't contain valid Lat/Lon numbers
+                const firstCols = parseCsvLine(lines[0]);
+                let startIdx = 0;
+                if (firstCols.length >= 3 && (isNaN(parseFloat(firstCols[1])) || isNaN(parseFloat(firstCols[2])))) {
+                    startIdx = 1;
+                }
+
+                const imported = [];
+                for (let i = startIdx; i < lines.length; i++) {
+                    const cols = parseCsvLine(lines[i]);
+                    if (cols.length < 3) continue;
+                    const name = (cols[0] || '').trim() || 'Imported Point';
+                    const lat = parseFloat(cols[1]);
+                    const lon = parseFloat(cols[2]);
+                    if (isNaN(lat) || isNaN(lon)) continue;
+
+                    const unitMatch = name.match(/^(\d+)-Unit/i);
+                    let ptType = 'user';
+                    let unitCount = 0;
+
+                    if (unitMatch) {
+                        ptType = 'station';
+                        unitCount = parseInt(unitMatch[1], 10);
+                    } else {
+                        // Also check if coordinate matches an existing imported GoStation (< 100 m)
+                        for (let s = 0; s < stations.length; s++) {
+                            if (haversineKm(lat, lon, stations[s].lat, stations[s].lon) < 0.1) {
+                                ptType = 'station';
+                                unitCount = stations[s].unitCount;
+                                break;
+                            }
+                        }
+                    }
+
+                    imported.push({
+                        type: ptType,
+                        lat: lat,
+                        lon: lon,
+                        desc: name,
+                        unitCount: unitCount
+                    });
+                }
+
+                if (imported.length === 0) {
+                    alert('No valid Name,Lat,Lon rows found in the CSV file.');
+                    return;
+                }
+
+                routePoints = imported;
+                selectedIdx = 0;
+                refreshAll();
+                document.getElementById('statusBar').innerText = `Imported ${imported.length} locations from ${file.name}`;
+            };
+            reader.readAsText(file, 'utf-8');
+        }
+
+        function escapeCsvField(val) {
+            const str = String(val ?? '');
+            if (/[",\r\n]/.test(str)) {
+                return `"${str.replace(/"/g, '""')}"`;
+            }
+            return str;
+        }
+
+        function exportRouteCsv() {
+            document.getElementById('fileDropdown').classList.remove('open');
+            if (routePoints.length === 0) {
+                alert('No locations in the list to export.');
+                return;
+            }
+            const rows = ['Name,Lat,Lon'];
+            routePoints.forEach(pt => {
+                rows.push(`${escapeCsvField(pt.desc)},${pt.lat.toFixed(7)},${pt.lon.toFixed(7)}`);
+            });
+            const blob = new Blob([rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'route_plan.csv';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            document.getElementById('statusBar').innerText = `Exported ${routePoints.length} locations to route_plan.csv`;
+        }
 
         function updateBlinkTimer() {
             if (selectedIdx >= 0 && selectedIdx < routePoints.length) {
