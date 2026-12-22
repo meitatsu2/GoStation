@@ -799,3 +799,10 @@ Deleting all points or clearing selection cleanly stops the blink timer.
 
 I want to add a FILE menu at left of 'max swap range' with import/export function to import or export the coordinates and description to or from the list in csv file in the layout of 'Name,Lat,Lon'.
 
+# COMMENT 16:
+
+I want to modify layout of route planner:
+1. Move 'Max Swap Range(km)' and its input box between the list of selection and 'Auto Plan' button.
+2. Rearrange input box of location as 'Description' at left and 'LAT,LNG' at right side.
+3. layout of the list shall be rearranged as the sequence Dot, Description, LAT, LNG from the left to the right with horizontal slider at bottom of th list.
+ 
