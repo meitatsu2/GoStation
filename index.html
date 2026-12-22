@@ -13,6 +13,8 @@
         .ribbon { background: #2c3e50; height: 105px; display: flex; align-items: center; padding: 0 12px; border-bottom: 2px solid #34495e; }
         #btnAgreement { background: #e67e22; color: white; border: none; padding: 12px 15px; border-radius: 5px; font-weight: bold; cursor: pointer; }
         .sync-monitor { margin-left: 15px; flex-grow: 1; color: #2ecc71; font-family: monospace; font-size: 12pt; }
+        #btnPlanner { background: #34495e; color: #7f8c8d; border: none; padding: 10px 12px; border-radius: 5px; font-weight: bold; font-size: 11pt; cursor: not-allowed; margin-right: 10px; }
+        #btnPlanner.ready { background: #f1c40f !important; color: #000 !important; cursor: pointer; }
         .control-aside { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; min-width: 90px; height: 100%; }
         .gps-status { display: flex; align-items: flex-end; gap: 3px; height: 16px; margin-bottom: 2px; }
         .bar { width: 4px; background: #555; border-radius: 1px; }
@@ -59,6 +61,7 @@
     <div class="ribbon">
         <button id="btnAgreement" onclick="showTerms()">Agreement / Refresh</button>
         <div class="sync-monitor">Imported: <span id="sync-val">0</span></div>
+        <button id="btnPlanner" disabled onclick="openPlanner()">Route Planner</button>
         <div class="control-aside">
             <div id="gps-ui" class="gps-status"><div class="bar bar1"></div><div class="bar bar2"></div><div class="bar bar3"></div><div class="bar bar4"></div></div>
         </div>
@@ -104,12 +107,31 @@
         const canvas = document.getElementById('radarCanvas');
         const ctx = canvas.getContext('2d');
 
+        function updatePlannerButton() {
+            const btn = document.getElementById('btnPlanner');
+            if (!btn) return;
+            if (buffer.length > 10) {
+                btn.disabled = false;
+                btn.classList.add('ready');
+            } else {
+                btn.disabled = true;
+                btn.classList.remove('ready');
+            }
+        }
+
+        function openPlanner() {
+            if (buffer.length > 10) {
+                window.open('Rtplaner.html', '_blank');
+            }
+        }
+
         window.onload = () => {
             const saved = localStorage.getItem('gostation_radar_buffer_v26_7');
             if (saved) { 
                 buffer = JSON.parse(saved); 
                 document.getElementById('sync-val').innerText = buffer.length;
                 document.getElementById('btnGo').classList.add('ready'); 
+                updatePlannerButton();
             }
             updateRangeUI(); drawRadarFrame();
         };
@@ -148,6 +170,7 @@
                 localStorage.setItem('gostation_last_sync_PERMANENT', today);
                 document.getElementById('sync-val').innerText = buffer.length;
                 document.getElementById('btnGo').classList.add('ready');
+                updatePlannerButton();
                 alert("Success: " + buffer.length + " stations imported.");
             } catch (error) {
                 document.getElementById('sync-val').innerText = "Error";

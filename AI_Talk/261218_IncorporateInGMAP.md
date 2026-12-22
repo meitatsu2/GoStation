@@ -118,13 +118,128 @@ I want to arrange this script in this way:
 4. Other features and functions of GoStation Radar will be stricly kept unchanged.
 5. Header of Rtplaner.html shows 'Route Planner' and version number in yellow ribbon in the similar style with GoStation Radar.
 6. Text box for the user to input maximum range.
-7. adopt Workaround A, but I want to add numbers of locations in the route in the format LAT and LNG in separated text boxes with an 'Add' button at the right side.
+7. adopt Workaround A, but I want to add numbers of locations in the route in the format 'LAT,LNG' in a text box followed by a text box of 'Description with an 'Add' button at the right side.
 8. added location shall be shown in a framed list under the above input boxes in the sequence of journey.
-9. selected location shall be able to be shifted up/down and deleted by button.
-10. a framed map in black background under the above list. upon adding the first location, a blue dot will be shown at center of the map. upon add/delete/up/down being executed, the map will be refreshed and re-scaled to show all points in the list in relative coordinates with blue straight lines to link each two adjacent points in the list.
-11. a scale meter shall be shown at bottom of the map in the unit of kilometer in white color.
-12. 
+9. selected location in the list shall be able to be shifted up/down to modify sequence of the location in the journey and deleted by buttons at right of the list.
+10. Layout of the list: Colored dot at left end to show the category of the location. blue to represent the location added by user.
+11. right side to colored dot shows coordinates of the location in 'LAT,LNG' followed by 'Description'
+12. a framed map in black background is arranged under the above list. upon adding the first location, a blue dot will be shown at center of the map. upon add/delete/up/down being executed with more than one location in the list, the map will be refreshed and re-scaled to show all points in the color matching category of the location in the list in relative coordinates with straight lines to link each two adjacent points in the list.
+13. following the sequence of journey, color of the line is depending on distance counted from nearest gostation before start point of the line, if gostation not exists before the point, count from the start point: red if over the set maximum range; else if greater than 75% maximum range: yellow; else green.
+14. a scale meter shall be shown at bottom of the map in the unit of kilometer in white color.
+15. A button to trigger auto planner to be arranged between the list and the map. 
+15.1 upon clicking the button, get all available gostation coordinates from the imported data in gostation radar.
+15.2 user added location to be replaced by gostation if the distance is less than 100 meters.
+15.3 Add gostations to the user added route with optimized algorithm/logic, with minimum gostation subject to maximum range between any two nearest gostations. link the open part of the route in red line and give penalty to excessive distance. reward to the gostation led by x-unit; where x is more than 1.
+15.4 if the optimized route with all gostation in range is not available due to maximum range, Try to enlarge maximum range by 5% each iteration until optimized route is available. give penalty to those distance over range by distance. choose a best route with highest score.
+15.5 Link all adjacent points by straight line in the color defined in item 13.
+16. Evaluate feasibility of the above logic and show me the recommended logic before developing the complete script.
 
-****************************************************************************
 **************************************
+
+# GEMINI 04:
+
+Your specification for **`Rtplaner.html`** is **100% feasible** to run purely in HTML/CSS/JavaScript on both desktop and Android browsers with zero API keys required.
+
+Because both `index.html` and `Rtplaner.html` live in the same folder/origin on GitHub Pages, `Rtplaner.html` can read the already-imported station array directly from `localStorage.getItem('gostation_radar_buffer_v26_7')`—zero extra network requests, zero CORS issues, and instant loading.
+
+Below is the feasibility evaluation and the recommended logic for your approval before writing the complete scripts.
+
+---
+
+### 1. Feasibility & Edge-Case Evaluation
+
+* **Items 1–4 (`index.html` Integration):** Fully feasible. Adding a link button inside `.ribbon` right beside `.sync-monitor` (`Imported:`), styled as disabled until `buffer.length > 10`, and opening `Rtplaner.html` via `window.open('Rtplaner.html', '_blank')` keeps every existing radar function, timer, modal, and footer strictly intact.
+* **Items 5–12 (UI, List Controls & Black Canvas Map):** Fully feasible. Using an HTML5 `<canvas>` with a pure black background matches your existing GoStation Radar aesthetic. We will calculate bounding boxes using equirectangular projection (`cos(lat)` scaling) so North stays up and East/West proportions remain geometrically accurate, adding ~15% padding around the points so dots never touch the canvas border.
+* **Items 13–14 (Cumulative Segment Coloring & Scale Bar):** Fully feasible. We walk sequentially from index `0` to `n-1`, maintaining a `distSinceLastSwap` counter that resets to `0` at any GoStation point (and starts at `0` at the journey origin). Every segment is colored using the distance accumulated at the *end* of that segment relative to `maxRange`:
+* `> maxRange` $\rightarrow$ **Red** (`#e74c3c`)
+* `> 0.75 * maxRange` $\rightarrow$ **Yellow** (`#f1c40f`)
+* `<= 0.75 * maxRange` $\rightarrow$ **Green** (`#2ecc71`)
+
+
+* **Item 15 (Auto-Planner Optimization):** Fully feasible and very fast in JavaScript—*with one important performance optimization*: Taiwan has ~4,000+ GoStations. Running a global shortest-path graph over all 4,000 stations on a mobile browser would be slow, so the planner should first **filter candidates inside a corridor** around each leg of your user-defined route before running the graph search.
+
+---
+
+### 2. Recommended Logic Architecture
+
+#### A. Data Sharing Between Pages (`index.html` $\leftrightarrow$ `Rtplaner.html`)
+
+1. **`index.html` (Minimal Surgical Change):**
+* Add a `<button id="btnPlanner" disabled onclick="openPlanner()">Route Planner</button>` to the right of `Imported: <span id="sync-val">0</span>` inside `.ribbon`.
+* Enable it (`disabled = false`, active highlight style) inside both `window.onload` and `handleAccept()` strictly when `buffer.length > 10`.
+* `openPlanner()` opens `Rtplaner.html` in a new tab/window.
+
+
+2. **`Rtplaner.html`:**
+* Reads `gostation_radar_buffer_v26_7` from `localStorage` on load and when clicking Auto-Plan.
+* Parses each station's `Name`, `Lat`, `Lon`, and `unitCount` (extracting `x` from `/^(\d+)-Unit/i`, defaulting to `1`).
+
+
+
+#### B. Route List & Category Color Coding
+
+Each item in the `routePoints` array has `{ type: 'user' | 'station', lat, lon, desc, unitCount }`:
+
+* **User-added waypoint:** Blue dot (`#3498db`).
+* **Auto-inserted / replaced GoStation:** Uses your established unit color scheme so the UI stays consistent across both apps:
+* `> 3-Unit`: Pink (`#ff69b4`)
+* `3-Unit`: Yellow (`#f1c40f`)
+* `2-Unit`: Green (`#2ecc71`)
+* `1-Unit` / standard: White (`#ffffff`)
+
+
+* Clicking a row highlights/selects it; **Up (`▲`)**, **Down (`▼`)**, and **Delete (`✖`)** buttons on the right reorder or remove the selected item and immediately redraw the black map canvas.
+
+#### C. Auto-Planner Algorithm (Item 15)
+
+When the user clicks **Auto Plan**:
+
+1. **Step 1 — User-Point Snapping (`< 100 m`, Item 15.2):**
+* For every user-added point, find the nearest GoStation using the Haversine formula.
+* If `distance < 0.1 km (100 m)`, replace that point's coordinates, name, and category with the GoStation (`type: 'station'`, preserving `unitCount`).
+
+
+2. **Step 2 — Leg-by-Leg Corridor Filtering:**
+* Keep your user waypoints in exact sequence as mandatory stops (`Leg i`: from point `A` to point `B`).
+* For each leg `A -> B`, select candidate GoStations located within a corridor margin around the straight line `A -> B` (e.g., distance from segment $\le \max(3\text{ km},\ 0.25 \times \text{maxRange})$).
+* Sort candidates along the projection from `A` to `B`.
+
+
+3. **Step 3 — Scored Shortest-Path Search (Dijkstra / Dynamic Programming, Items 15.3–15.4):**
+* Instead of greedy jumps (which can miss multi-unit stations or paint itself into a corner), run a **Dijkstra search** over the directed graph for each leg, where edges only move forward along the route.
+* **Scoring Function (minimizing cost = maximizing score):**
+* **Swap penalty (minimizes station count):** `+1000` per added GoStation.
+* **Multi-unit reward (Item 15.3):** Subtract a bonus for stations with `unitCount > 1` (e.g., `2-Unit`: `-120`, `3-Unit`: `-200`, `>3-Unit`: `-280`), naturally preferring larger stations when two options are close.
+* **Distance-over-range penalty (Item 15.4):** If a hop exceeds `activeRange`, add a heavy quadratic/linear penalty proportional to the excess distance (`excessKm * 5000`).
+* **Detour penalty:** Add slight cost for total extra distance (`hopKm * 10`) so the route stays tight and direct.
+
+
+
+
+4. **Step 4 — Iterative 5% Range Expansion Fallback (Item 15.4):**
+* Start with `workingRange = userMaxRange`.
+* Run the search. If any segment cannot be connected within `workingRange`, increase `workingRange *= 1.05` (+5%) and re-run the search (capped at e.g. 20 iterations so it never loops forever on isolated islands/ocean routes).
+* Choose the resulting route with the **highest total score** (lowest total cost), insert the chosen GoStations into the list between the user's waypoints, and report a compact status badge (e.g., `Planned: 4 swaps | Effective range: 25.0 km`).
+
+
+5. **Step 5 — Redraw Canvas (Item 15.5):**
+* Render all points in their category colors and connect every adjacent pair with straight lines colored **Green / Yellow / Red** per Item 13 (strictly evaluated against the user's *original* set maximum range so any over-range segment stands out clearly in red).
+* Update the white kilometer scale bar at the bottom of the canvas (rounding nicely to clean intervals like `0.5 km`, `1 km`, `2 km`, `5 km`, `10 km`, `20 km`).
+
+
+
+---
+
+Please confirm if this logic and scoring structure meet your approval (and let me know if you want the **GoStation Radar** `index.html` minimally updated with the new `Route Planner` button alongside the new `Rtplaner.html` file).
+
+**************************************
+
+# COMMENT 05:
+1. Add a logic:
+station's name shall be added to 'Description' in the location list when adding gostation in the route.
+2. show me only the revised part of index.html
+
+**************************************
+# GEMINI 06:
+
 
