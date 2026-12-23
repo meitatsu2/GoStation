@@ -886,3 +886,39 @@ def geocode_osm(query):
 ### 3. Directly Inside `Rtplaner.html`
 
 If you want to search by name or address right inside the Route Planner's `Description` box without switching apps, I can add a **Search** button next to `Add` that queries OpenStreetMap Nominatim (free, works in the browser) or the Google Geocoding API (if you want to supply a key) and auto-fills `LAT,LNG` for you. Let me know if you'd like that added.
+
+# COMMENT 20
+
+In the answer about 'Google Maps (Mobile)', I cannot find coordinates on the bottom info card. Tell me in more details about this option.
+
+# GEMINI 20:
+
+When you tap a **named place** (a shop, station, or business) in the Google Maps mobile app, the bottom info card often hides the GPS coordinates behind business details, reviews, and photos. The most reliable way to see and copy coordinates on mobile is to **drop a red pin** on an unlabeled spot right next to it.
+
+1. **Zoom in on the location:** Android & iPhone.
+Open the Google Maps app and search for the place name or address. Once the map centers on it, pinch to zoom in closely so you can see the building or street clearly.
+*Verification:* You see the place marker surrounded by empty map space (streets, rooftops, or blank areas without text labels).
+
+
+2. **Drop a red pin on an unlabeled spot:** Hold for ~1 second.
+Touch and hold your finger on an area of the map that **isn't labeled** right next to the building or entrance. Do not tap the business icon itself.
+*Verification:* A red pin appears on the map and the bottom card changes its title to **Dropped pin**.
+
+
+3. **View and copy the coordinates:** Tap or swipe up.
+Depending on your screen size and OS version:
+
+* **Android:** Look directly inside the **Search bar** at the very top of the screen—the coordinates (`LAT, LNG`) often appear there automatically. You can also swipe up on the **Dropped pin** card to find them.
+* **iPhone / iPad:** Swipe up on the **Dropped pin** placesheet to expand it and scroll down to the coordinates row.
+
+Tap the coordinates (or copy them from the search bar) to copy them to your clipboard.
+*Verification:* A toast message confirms the coordinates are copied, and pasting them yields two decimal numbers separated by a comma (e.g., `25.01981, 121.22483`).
+
+
+### If you still don't see coordinates
+
+* **You tapped a business label:** Tapping a named place opens its business profile instead of a dropped pin. Close the card, zoom in slightly, and **long-press on an empty gray/green spot** right beside the icon.
+* **Android Search Bar shortcut:** Whenever a red pin is dropped on Android, tapping the top search bar displays the exact decimal coordinates ready for you to select and copy.
+
+For a quick visual walkthrough of these steps, check out [How To Find Coordinates In Google Maps (2026) (Best Method)](https://www.youtube.com/watch?v=tw09rL9CX2k). It demonstrates dropping a pin and copying exact latitude and longitude directly inside the mobile app.
+
