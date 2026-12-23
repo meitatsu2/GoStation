@@ -7,7 +7,7 @@
     <style>
         * { font-size: 13pt; box-sizing: border-box; }
         body { font-family: sans-serif; background: #121212; color: white; margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 100vh; }
-        .title-ribbon { background: #f1c40f; color: #000; height: 35px; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 11pt; }
+        .title-ribbon { background: #f1ed0f; color: #000; height: 35px; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 11pt; }
         .container { flex: 1; padding: 12px; display: flex; flex-direction: column; gap: 10px; max-width: 800px; width: 100%; margin: 0 auto; }
 
         .panel { background: #1e1e1e; border: 1px solid #333; border-radius: 6px; padding: 10px; }
@@ -17,7 +17,7 @@
             background: #121212; color: #fff; border: 1px solid #444; border-radius: 4px;
             padding: 8px 10px; font-size: 11pt;
         }
-        #maxRangeInput { width: 95px; text-align: right; color: #f1c40f; font-weight: bold; }
+        #maxRangeInput { width: 95px; text-align: right; color: #f1ed0f; font-weight: bold; }
         #descInput { flex: 1.5; min-width: 140px; }
         #coordInput { flex: 1.2; min-width: 150px; }
 
@@ -30,11 +30,11 @@
 
         /* FILE Menu Dropdown */
         .file-menu { position: relative; display: inline-block; }
-        #btnFileMenu { background: #2c3e50; color: #f1c40f; border: 1px solid #4a6278; padding: 8px 12px; font-size: 11pt; }
+        #btnFileMenu { background: #2c3e50; color: #f1ed0f; border: 1px solid #4a6278; padding: 8px 12px; font-size: 11pt; }
         #btnFileMenu:hover { background: #3d566e; }
         .file-dropdown {
             display: none; position: absolute; left: 0; top: calc(100% + 4px);
-            background: #2c3e50; border: 1px solid #f1c40f; border-radius: 5px;
+            background: #2c3e50; border: 1px solid #f1ed0f; border-radius: 5px;
             min-width: 145px; z-index: 500; overflow: hidden;
             box-shadow: 0 4px 12px rgba(0,0,0,0.6);
         }
@@ -45,7 +45,7 @@
             border-bottom: 1px solid #3d566e;
         }
         .file-dropdown button:last-child { border-bottom: none; }
-        .file-dropdown button:hover { background: #34495e; color: #f1c40f; }
+        .file-dropdown button:hover { background: #34495e; color: #f1ed0f; }
 
         .list-wrapper { display: flex; gap: 8px; align-items: stretch; }
         #routeList {
@@ -58,7 +58,7 @@
             white-space: nowrap; width: max-content; min-width: 100%;
         }
         .list-item:last-child { border-bottom: none; }
-        .list-item.selected { background: #2c3e50; outline: 1px solid #f1c40f; }
+        .list-item.selected { background: #2c3e50; outline: 1px solid #f1ed0f; }
         .dot {
             width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0;
             display: inline-block; border: 1px solid rgba(255,255,255,0.2);
@@ -75,7 +75,7 @@
             font-size: 12pt; border-radius: 6px; letter-spacing: 0.3px;
         }
         #btnAutoPlan:hover { background: #27ae60; }
-        #statusBar { font-size: 10pt; color: #f1c40f; font-family: monospace; text-align: center; min-height: 16px; }
+        #statusBar { font-size: 10pt; color: #f1ed0f; font-family: monospace; text-align: center; min-height: 16px; }
 
         #mapWrapper {
             background: #000; border: 1px solid #444; border-radius: 6px;
@@ -103,14 +103,14 @@
         }
         #btnCopyUrl { background: #3498db; color: #fff; white-space: nowrap; }
         #btnCopyUrl:hover { background: #2980b9; }
-        #btnOpenGmap { background: #f1c40f; color: #000; white-space: nowrap; }
+        #btnOpenGmap { background: #f1ed0f; color: #000; white-space: nowrap; }
         #btnOpenGmap:hover { background: #d4ac0d; }
         #btnOpenGmap:disabled, #btnCopyUrl:disabled {
             background: #34495e; color: #7f8c8d; cursor: not-allowed;
         }
 
         #btnPenaltyTuning {
-            width: 100%; background: #34495e; color: #f1c40f; border: 1px solid #4a6278;
+            width: 100%; background: #34495e; color: #f1ed0f; border: 1px solid #4a6278;
             padding: 10px; font-size: 11pt; border-radius: 6px;
         }
         #btnPenaltyTuning:hover { background: #3d566e; }
@@ -122,12 +122,12 @@
             align-items: center; justify-content: center; padding: 16px;
         }
         .modal-card {
-            background: #1e1e1e; border: 1px solid #f1c40f; border-radius: 8px;
+            background: #1e1e1e; border: 1px solid #f1ed0f; border-radius: 8px;
             padding: 16px; width: 100%; max-width: 440px;
             display: flex; flex-direction: column; gap: 10px;
         }
         .modal-title {
-            font-size: 12pt; font-weight: bold; color: #f1c40f;
+            font-size: 12pt; font-weight: bold; color: #f1ed0f;
             border-bottom: 1px solid #333; padding-bottom: 8px; text-align: center;
         }
         .factor-row {
@@ -191,7 +191,7 @@
         <div class="panel">
             <div class="row" style="justify-content: center;">
                 <label for="maxRangeInput">Max Swap Range (km):</label>
-                <input type="number" id="maxRangeInput" value="25" min="1" step="0.5" onchange="refreshAll()">
+                <input type="number" id="maxRangeInput" value="15" min="1" step="1" onchange="refreshAll()">
             </div>
         </div>
 
@@ -266,10 +266,10 @@
         const DEFAULT_PENALTIES = {
             distWeight: 1.0,
             unit1: 20,
-            unit2: 17,
-            unit3: 15,
-            unitGt3: 15,
-            overRangeFactor: 25
+            unit2: 18,
+            unit3: 17,
+            unitGt3: 17,
+            overRangeFactor: 15
         };
 
         let penaltyFactors = { ...DEFAULT_PENALTIES };
@@ -536,7 +536,7 @@
         function getPointColor(pt) {
             if (pt.type === 'user') return '#3498db'; // Blue
             if (pt.unitCount > 3) return '#ff69b4';   // Pink
-            if (pt.unitCount === 3) return '#f1c40f'; // Yellow
+            if (pt.unitCount === 3) return '#f1ed0f'; // Yellow
             if (pt.unitCount === 2) return '#2ecc71'; // Green
             return '#ffffff';                         // White
         }
@@ -625,7 +625,7 @@
 
         function getSegmentColor(distSinceLastSwap, maxRange) {
             if (distSinceLastSwap > maxRange) return '#e74c3c';        // Red
-            if (distSinceLastSwap > 0.75 * maxRange) return '#f1c40f'; // Yellow
+            if (distSinceLastSwap > 0.75 * maxRange) return '#f1ed0f'; // Yellow
             return '#2ecc71';                                          // Green
         }
 
@@ -656,7 +656,7 @@
             ctx.fillRect(0, 0, W, H);
 
             const scaleBarEl = document.getElementById('scaleBar');
-            const userMaxRange = parseFloat(document.getElementById('maxRangeInput').value) || 25;
+            const userMaxRange = parseFloat(document.getElementById('maxRangeInput').value) || 15;
             const isBlinkOn = (performance.now() % 1000) < 700; // 1 cycle/sec (0.7s on / 0.3s off)
 
             if (routePoints.length === 0) {
