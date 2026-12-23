@@ -831,3 +831,58 @@ UNDO (↺) uses the counter-clockwise/left-turn icon and steps backward through 
 REDO (↻) uses the clockwise/right-turn icon and steps forward through redoHistory.
 
 Any new user action (Add, Move, Delete, CSV Import, Auto Plan) automatically clears redoHistory, matching standard undo/redo behavior.
+
+# COMMENT 19:
+
+Tell me how to get LAT,LNG coordinates by searching the name or address in Taiwan.
+
+# GEMINI 19:
+
+There are a few ways to get `LAT,LNG` coordinates in Taiwan by searching a place name or street address, depending on whether you want to look them up manually or automate them in a script/app like `Rtplaner.html`:
+
+### 1. Manual Lookup (Fastest for Single Points)
+
+* **Google Maps (Desktop):** Search the name or address in Chinese (e.g., `桃園市大園區...` or `羅東車站`). Once the pin drops, **right-click** directly on the pin and click the coordinates at the very top of the menu—they are copied straight to your clipboard as `LAT, LNG`, ready to paste into the Route Planner.
+* **Google Maps (Mobile):** Search the place or address, tap the pin (or long-press on the map), swipe up on the bottom info card, and tap the coordinates to copy them.
+* **Taiwan Official TGOS Map:** For rural or newly numbered Taiwanese addresses that Google Maps misses, search the address on [TGOS (Taiwan Geospatial One Stop)](https://www.tgos.tw/)—it uses Taiwan's official household registration database.
+
+### 2. Batch / Programmatic Lookup (Python)
+
+If you have a list of names or addresses in a CSV and want to geocode them automatically:
+
+* **Google Maps Geocoding API** (most accurate for Taiwanese street addresses and intersections):
+```python
+import requests
+
+def geocode_tw(query, api_key):
+    url = "https://maps.googleapis.com/maps/api/geocode/json"
+    params = {"address": query, "region": "tw", "language": "zh-TW", "key": api_key}
+    r = requests.get(url, params=params).json()
+    if r.get("status") == "OK":
+        loc = r["results"][0]["geometry"]["location"]
+        return loc["lat"], loc["lng"]
+    return None, None
+
+```
+
+
+* **OpenStreetMap Nominatim** (free, no API key required, best for landmarks/towns rather than exact lane/alley numbers):
+```python
+import requests
+
+def geocode_osm(query):
+    url = "https://nominatim.openstreetmap.org/search"
+    params = {"q": query, "format": "json", "countrycodes": "tw", "limit": 1}
+    headers = {"User-Agent": "RtPlaner-Geocoder/1.0"}
+    r = requests.get(url, params=params, headers=headers).json()
+    if r:
+        return float(r[0]["lat"]), float(r[0]["lon"])
+    return None, None
+
+```
+
+
+
+### 3. Directly Inside `Rtplaner.html`
+
+If you want to search by name or address right inside the Route Planner's `Description` box without switching apps, I can add a **Search** button next to `Add` that queries OpenStreetMap Nominatim (free, works in the browser) or the Google Geocoding API (if you want to supply a key) and auto-fills `LAT,LNG` for you. Let me know if you'd like that added.
