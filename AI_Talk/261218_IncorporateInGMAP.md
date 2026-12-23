@@ -822,3 +822,12 @@ Multi-Step UNDO Button: Added an ↺ (UNDO) button directly below the ✖ Delete
 
 (Note: I also restored the accidentally dropped * in the opening CSS rule * { font-size: 13pt; box-sizing: border-box; } so font sizing and box-sizing apply properly.)
 
+# GEMINI 18:
+
+Here is the updated Rtplaner.html (v26.6) with the REDO button added directly below UNDO:
+
+UNDO (↺) uses the counter-clockwise/left-turn icon and steps backward through routeHistory.
+
+REDO (↻) uses the clockwise/right-turn icon and steps forward through redoHistory.
+
+Any new user action (Add, Move, Delete, CSV Import, Auto Plan) automatically clears redoHistory, matching standard undo/redo behavior.

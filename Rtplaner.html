@@ -71,8 +71,8 @@
         .ctrl-btn { background: #2c3e50; color: #fff; border: 1px solid #34495e; height: 40px; font-size: 13pt; padding: 0; }
         .ctrl-btn.move-down { margin-bottom: 10px; }
         .ctrl-btn.del { background: #c0392b; border-color: #962d22; }
-        .ctrl-btn.undo { background: #7f8c8d; border-color: #636e72; font-size: 13pt; }
-        .ctrl-btn.undo:disabled { background: #2a2a2a; color: #555; border-color: #333; cursor: not-allowed; }
+        .ctrl-btn.undo, .ctrl-btn.redo { background: #7f8c8d; border-color: #636e72; font-size: 13pt; }
+        .ctrl-btn.undo:disabled, .ctrl-btn.redo:disabled { background: #2a2a2a; color: #555; border-color: #333; cursor: not-allowed; }
 
         #btnAutoPlan {
             width: 100%; background: #2ecc71; color: #000; padding: 12px;
@@ -179,7 +179,7 @@
             </div>
         </div>
 
-        <!-- Framed Route List with Move Up/Down, Delete & Undo -->
+        <!-- Framed Route List with Move Up/Down, Delete, Undo & Redo -->
         <div class="panel">
             <div class="list-wrapper">
                 <div id="routeList"></div>
@@ -189,6 +189,7 @@
                     <button class="ctrl-btn move-down" title="Move Down" onclick="moveSelected(1)">▼</button>
                     <button class="ctrl-btn del" title="Delete" onclick="deleteSelected()">✖</button>
                     <button id="btnUndo" class="ctrl-btn undo" title="Undo" onclick="undoLastAction()" disabled>↺</button>
+                    <button id="btnRedo" class="ctrl-btn redo" title="Redo" onclick="redoNextAction()" disabled>↻</button>
                 </div>
             </div>
         </div>
@@ -282,6 +283,7 @@
         let stations = [];      // { name, lat, lon, unitCount }
         let routePoints = [];   // { type: 'user' | 'station', lat, lon, desc, unitCount }
         let routeHistory = [];  // Undo stack of { points, selectedIdx }
+        let redoHistory = [];   // Redo stack of { points, selectedIdx }
         let selectedIdx = -1;
         let blinkTimerID = null;
 
@@ -297,28 +299,49 @@
             });
         };
 
-        /* Undo History Stack Helpers */
+        /* Undo / Redo History Stack Helpers */
         function pushHistorySnapshot() {
             routeHistory.push({
                 points: routePoints.map(p => ({ ...p })),
                 selectedIdx: selectedIdx
             });
-            updateUndoButton();
+            redoHistory = [];
+            updateUndoRedoButtons();
         }
 
-        function updateUndoButton() {
-            const btn = document.getElementById('btnUndo');
-            if (btn) btn.disabled = routeHistory.length === 0;
+        function updateUndoRedoButtons() {
+            const btnUndo = document.getElementById('btnUndo');
+            const btnRedo = document.getElementById('btnRedo');
+            if (btnUndo) btnUndo.disabled = routeHistory.length === 0;
+            if (btnRedo) btnRedo.disabled = redoHistory.length === 0;
         }
 
         function undoLastAction() {
             if (routeHistory.length === 0) return;
+            redoHistory.push({
+                points: routePoints.map(p => ({ ...p })),
+                selectedIdx: selectedIdx
+            });
             const prev = routeHistory.pop();
             routePoints = prev.points;
             selectedIdx = prev.selectedIdx;
             if (selectedIdx >= routePoints.length) selectedIdx = routePoints.length - 1;
             refreshAll();
-            document.getElementById('statusBar').innerText = `Undo applied (${routeHistory.length} left)`;
+            document.getElementById('statusBar').innerText = `Undo applied (${routeHistory.length} undo / ${redoHistory.length} redo)`;
+        }
+
+        function redoNextAction() {
+            if (redoHistory.length === 0) return;
+            routeHistory.push({
+                points: routePoints.map(p => ({ ...p })),
+                selectedIdx: selectedIdx
+            });
+            const next = redoHistory.pop();
+            routePoints = next.points;
+            selectedIdx = next.selectedIdx;
+            if (selectedIdx >= routePoints.length) selectedIdx = routePoints.length - 1;
+            refreshAll();
+            document.getElementById('statusBar').innerText = `Redo applied (${routeHistory.length} undo / ${redoHistory.length} redo)`;
         }
 
         /* FILE Menu: Import / Export CSV (Name,Lat,Lon) */
@@ -586,7 +609,7 @@
 
         function refreshAll() {
             renderList();
-            updateUndoButton();
+            updateUndoRedoButtons();
             updateBlinkTimer();
             drawMap();
             updateDebugAndExport();
