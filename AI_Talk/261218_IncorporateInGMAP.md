@@ -806,3 +806,19 @@ I want to modify layout of route planner:
 2. Rearrange input box of location as 'Description' at left and 'LAT,LNG' at right side.
 3. layout of the list shall be rearranged as the sequence Dot, Description, LAT, LNG from the left to the right with horizontal slider at bottom of th list.
  
+# Comment 17:
+1. I made some modifications on Rtplaner.html: "..." as up-to-date.
+
+2. Add a tag 'Move' above up arrow to specify the function and a spacing under move down arrow.
+3. I want to add an UNDO button under the delete button for the list to recover previous operation on deleted / added location. one click for one previous operation and more by more clicks. 
+
+# GEMINI 17:
+
+Here is the updated Rtplaner.html (v26.6) based strictly on your up-to-date code (preserving your #f1ed0f accent color, maxRangeInput default 15, and updated DEFAULT_PENALTIES values), with your two requested additions:
+
+Move Label & Spacing: Added a centered Move label above the ▲ button and a small vertical spacer (margin-bottom: 10px) below the ▼ button to visually separate movement controls from Delete/Undo.
+
+Multi-Step UNDO Button: Added an ↺ (UNDO) button directly below the ✖ Delete button. It maintains a history stack (routeHistory) of snapshots before every Add, Delete, Move, CSV Import, and Auto Plan operation. Clicking UNDO steps back one operation per click, and the button disables automatically when there is nothing left to undo.
+
+(Note: I also restored the accidentally dropped * in the opening CSS rule * { font-size: 13pt; box-sizing: border-box; } so font sizing and box-sizing apply properly.)
+

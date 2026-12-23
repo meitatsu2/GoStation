@@ -66,9 +66,13 @@
         .item-desc { font-size: 10.5pt; color: #eee; white-space: nowrap; }
         .item-coord { font-family: monospace; font-size: 10.5pt; color: #aaa; white-space: nowrap; }
 
-        .list-controls { display: flex; flex-direction: column; gap: 8px; justify-content: center; width: 48px; flex-shrink: 0; }
-        .ctrl-btn { background: #2c3e50; color: #fff; border: 1px solid #34495e; height: 42px; font-size: 13pt; padding: 0; }
+        .list-controls { display: flex; flex-direction: column; gap: 6px; justify-content: center; width: 52px; flex-shrink: 0; }
+        .ctrl-tag { font-size: 9pt; color: #aaa; text-align: center; font-weight: bold; letter-spacing: 0.3px; }
+        .ctrl-btn { background: #2c3e50; color: #fff; border: 1px solid #34495e; height: 40px; font-size: 13pt; padding: 0; }
+        .ctrl-btn.move-down { margin-bottom: 10px; }
         .ctrl-btn.del { background: #c0392b; border-color: #962d22; }
+        .ctrl-btn.undo { background: #7f8c8d; border-color: #636e72; font-size: 13pt; }
+        .ctrl-btn.undo:disabled { background: #2a2a2a; color: #555; border-color: #333; cursor: not-allowed; }
 
         #btnAutoPlan {
             width: 100%; background: #2ecc71; color: #000; padding: 12px;
@@ -175,14 +179,16 @@
             </div>
         </div>
 
-        <!-- Framed Route List with Up/Down/Delete (Dot, Description, LAT,LNG) -->
+        <!-- Framed Route List with Move Up/Down, Delete & Undo -->
         <div class="panel">
             <div class="list-wrapper">
                 <div id="routeList"></div>
                 <div class="list-controls">
+                    <div class="ctrl-tag">Move</div>
                     <button class="ctrl-btn" title="Move Up" onclick="moveSelected(-1)">▲</button>
-                    <button class="ctrl-btn" title="Move Down" onclick="moveSelected(1)">▼</button>
+                    <button class="ctrl-btn move-down" title="Move Down" onclick="moveSelected(1)">▼</button>
                     <button class="ctrl-btn del" title="Delete" onclick="deleteSelected()">✖</button>
+                    <button id="btnUndo" class="ctrl-btn undo" title="Undo" onclick="undoLastAction()" disabled>↺</button>
                 </div>
             </div>
         </div>
@@ -275,6 +281,7 @@
         let penaltyFactors = { ...DEFAULT_PENALTIES };
         let stations = [];      // { name, lat, lon, unitCount }
         let routePoints = [];   // { type: 'user' | 'station', lat, lon, desc, unitCount }
+        let routeHistory = [];  // Undo stack of { points, selectedIdx }
         let selectedIdx = -1;
         let blinkTimerID = null;
 
@@ -289,6 +296,30 @@
                 }
             });
         };
+
+        /* Undo History Stack Helpers */
+        function pushHistorySnapshot() {
+            routeHistory.push({
+                points: routePoints.map(p => ({ ...p })),
+                selectedIdx: selectedIdx
+            });
+            updateUndoButton();
+        }
+
+        function updateUndoButton() {
+            const btn = document.getElementById('btnUndo');
+            if (btn) btn.disabled = routeHistory.length === 0;
+        }
+
+        function undoLastAction() {
+            if (routeHistory.length === 0) return;
+            const prev = routeHistory.pop();
+            routePoints = prev.points;
+            selectedIdx = prev.selectedIdx;
+            if (selectedIdx >= routePoints.length) selectedIdx = routePoints.length - 1;
+            refreshAll();
+            document.getElementById('statusBar').innerText = `Undo applied (${routeHistory.length} left)`;
+        }
 
         /* FILE Menu: Import / Export CSV (Name,Lat,Lon) */
         function toggleFileMenu(e) {
@@ -388,6 +419,7 @@
                     return;
                 }
 
+                pushHistorySnapshot();
                 routePoints = imported;
                 selectedIdx = 0;
                 refreshAll();
@@ -554,6 +586,7 @@
 
         function refreshAll() {
             renderList();
+            updateUndoButton();
             updateBlinkTimer();
             drawMap();
             updateDebugAndExport();
@@ -567,6 +600,7 @@
                 alert('Please enter valid coordinates in LAT,LNG format (e.g. 25.0478,121.5170).');
                 return;
             }
+            pushHistorySnapshot();
             routePoints.push({
                 type: 'user',
                 lat: parts[0],
@@ -609,6 +643,7 @@
             if (selectedIdx < 0) return;
             const target = selectedIdx + dir;
             if (target < 0 || target >= routePoints.length) return;
+            pushHistorySnapshot();
             const temp = routePoints[selectedIdx];
             routePoints[selectedIdx] = routePoints[target];
             routePoints[target] = temp;
@@ -618,6 +653,7 @@
 
         function deleteSelected() {
             if (selectedIdx < 0 || selectedIdx >= routePoints.length) return;
+            pushHistorySnapshot();
             routePoints.splice(selectedIdx, 1);
             if (selectedIdx >= routePoints.length) selectedIdx = routePoints.length - 1;
             refreshAll();
@@ -970,6 +1006,7 @@
                 return;
             }
 
+            pushHistorySnapshot();
             let anchors = routePoints.slice();
 
             // Replace user-added location with GoStation if distance < 100 m (0.1 km)
