@@ -1490,4 +1490,118 @@ This keeps `PlusCode.csv` compact and easy to maintain with only the 5 columns y
 
 Let me know if you approve keeping `PlusCode.csv` as-is (with `lat`/`lon` decoded in memory on load) and including **`7QQ4`** and **`7QQ2`** in `CANDIDATE_PREFIXES`, and I will generate the complete revised **`Rtplaner.html`**.
 
+# COMMENT 31:
+1. data in PlusCode.csv shows "7QJ23PF7	Pingtung	Checheng	屏東縣	車城鄉
+", however the user input coordinates "3PQ8+GQG Haikou Village, Checheng Township, Pingtung County" is interpreted to 7QM23PQ8+GQG (23.08881,120.71695)
+2. The distance between matched record in PlusCode.csv and user input is too far.
+3. What went wrong and how to fix it?
+
+# GEMINI 31:
+
+```python
+import math
+
+OLC_ALPHABET = '23456789CFGHJMPQRVWX'
+OLC_PAIR_RESOLUTIONS = [20.0, 1.0, 0.05, 0.0025, 0.000125]
+
+def decode_olc(code):
+    clean = code.upper().replace('+', '')
+    lat_lo, lon_lo = -90.0, -180.0
+    lat_res, lon_res = 20.0, 20.0
+    pair_count = min(len(clean) // 2, 5)
+    for i in range(pair_count):
+        lat_res = OLC_PAIR_RESOLUTIONS[i]
+        lon_res = OLC_PAIR_RESOLUTIONS[i]
+        lat_lo += OLC_ALPHABET.index(clean[i*2]) * lat_res
+        lon_lo += OLC_ALPHABET.index(clean[i*2+1]) * lon_res
+    if len(clean) > 10:
+        for i in range(10, len(clean)):
+            idx = OLC_ALPHABET.index(clean[i])
+            row, col = idx // 4, idx % 4
+            lat_res /= 5
+            lon_res /= 4
+            lat_lo += row * lat_res
+            lon_lo += col * lon_res
+    return (lat_lo + lat_res / 2, lon_lo + lon_res / 2)
+
+def haversine(lat1, lon1, lat2, lon2):
+    R = 6371.0
+    dlat = math.radians(lat2 - lat1)
+    dlon = math.radians(lon2 - lon1)
+    a = math.sin(dlat/2)**2 + math.cos(math.radians(lat1))*math.cos(math.radians(lat2))*math.sin(dlon/2)**2
+    return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+ref_lat, ref_lon = decode_olc('7QJ23PF7')
+print(f"Ref 7QJ23PF7 (Checheng): {ref_lat:.5f}, {ref_lon:.5f}")
+
+short = '3PQ8+GQG'
+for p in ['7QJ2', '7QM2', '7QH2', '7QJ3', '7QM3']:
+    lat, lon = decode_olc(p + short)
+    d = haversine(lat, lon, ref_lat, ref_lon)
+    print(f"{p}{short} -> ({lat:.5f}, {lon:.5f}) | dist to ref = {d:.2f} km")
+
+
+```
+
+```text
+Ref 7QJ23PF7 (Checheng): 22.07375, 120.71375
+7QJ23PQ8+GQG -> (22.08881, 120.71695) | dist to ref = 1.71 km
+7QM23PQ8+GQG -> (23.08881, 120.71695) | dist to ref = 112.87 km
+7QH23PQ8+GQG -> (21.08881, 120.71695) | dist to ref = 109.52 km
+7QJ33PQ8+GQG -> (22.08881, 121.71695) | dist to ref = 103.38 km
+7QM33PQ8+GQG -> (23.08881, 121.71695) | dist to ref = 152.80 km
+
+
+```
+
+### What Went Wrong
+
+Your math in `PlusCode.csv` is fine—`7QJ23PF7` decodes to **`22.07375, 120.71375`**, and **`7QJ23PQ8+GQG`** decodes to **`22.08881, 120.71695`**, which is only **1.71 km** away from the Checheng reference point. Instead, the code resolved to **`7QM23PQ8+GQG`** (`23.08881, 120.71695`), which is **112.87 km** away (1° too far north, in Tainan/Chiayi).
+
+This happens because **keyword matching failed to match `Checheng`**, so it fell back to `getReferenceCoordinate()` (your previous route point or the GoStation centroid around ~23.1°N–23.5°N), where **`7QM2`** is the closest prefix.
+
+Here are the two most likely reasons `findBestAdminArea()` returned `null`:
+
+1. **`PlusCode.csv` wasn't loaded (or is empty in memory):**
+* If you opened `Rtplaner.html` directly via `file://` instead of a local server / GitHub Pages, `fetch('./PlusCode.csv')` is blocked by browser CORS policy.
+* Because the `catch(() => {})` block silently ignores errors, `plusCodeTable` stays empty `[]`, and there is no visible warning in `#statusBar`.
+
+
+2. **Delimiter or column misalignment in `parsePlusCodeCsvText()`:**
+* If you edited `PlusCode.csv` in Excel/Notepad and saved it as **tab-separated (TSV)** instead of comma-separated (like the tab-separated line you pasted: `"7QJ23PF7	Pingtung	Checheng	屏東縣	車城鄉"`), `parseCsvLine()` splits only on `,`. That puts the entire line into `cols[0]`, fails the 8-character regex check `/^[23456789CFGHJMPQRVWX]{8}$/`, and skips every row—leaving `plusCodeTable` empty.
+
+
+
+---
+
+### How to Fix It
+
+1. **Support both comma (`,`) and tab (`\t`) delimiters in `parsePlusCodeCsvText()`:**
+```javascript
+const cols = line.includes('\t') ? line.split('\t').map(s => s.trim()) : parseCsvLine(line);
+
+```
+
+
+2. **Show a clear status message when `PlusCode.csv` fails to load or parses 0 rows:**
+In `fetchPlusCodeCsv()`, replace the silent `.catch()` so you immediately know whether the table loaded:
+```javascript
+.catch(err => {
+    document.getElementById('statusBar').innerText =
+        plusCodeTable.length > 0
+            ? `PlusCode.csv offline (using ${plusCodeTable.length} cached areas)`
+            : `ERROR: PlusCode.csv not loaded (${err.message})`;
+});
+
+```
+
+
+3. **Add a sanity check on distance when `adminMatch` succeeds:**
+If `7QJ23PF7` is actually matched, `CANDIDATE_PREFIXES` will always pick `7QJ2` (1.71 km) over `7QM2` (112.87 km). Notice in `#statusBar`:
+* If it says `3PQ8+GQG → 7QM23PQ8+GQG (GoStation centroid, ...)`, then `PlusCode.csv` was **not matched**.
+* If it says `3PQ8+GQG → 7QJ23PQ8+GQG (checheng, 1.7 km)`, it worked.
+
+
+
+If you'd like, I can update `Rtplaner.html` with these exact safeguards and print out the complete patched file.
 
