@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Route Planner v26.7</title>
+    <title>Route Planner v26.8</title>
     <style>
         * { font-size: 13pt; box-sizing: border-box; }
         body { font-family: sans-serif; background: #121212; color: white; margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 100vh; }
@@ -156,7 +156,7 @@
     </style>
 </head>
 <body>
-    <div class="title-ribbon">Route Planner v26.7</div>
+    <div class="title-ribbon">Route Planner v26.8</div>
 
     <div class="container">
         <!-- FILE Menu & Add Location Controls -->
@@ -269,6 +269,7 @@
     <script>
         const STORAGE_KEY = 'gostation_radar_buffer_v26_7';
         const PENALTY_STORAGE_KEY = 'rtplaner_penalty_factors_v1';
+        const PLUS_PREFIX_STORAGE_KEY = 'rtplaner_plus_prefix_v1';
 
         const DEFAULT_PENALTIES = {
             distWeight: 1.0,
@@ -280,16 +281,19 @@
         };
 
         let penaltyFactors = { ...DEFAULT_PENALTIES };
-        let stations = [];      // { name, lat, lon, unitCount }
-        let routePoints = [];   // { type: 'user' | 'station', lat, lon, desc, unitCount }
-        let routeHistory = [];  // Undo stack of { points, selectedIdx }
-        let redoHistory = [];   // Redo stack of { points, selectedIdx }
+        let stations = [];        // { name, lat, lon, unitCount }
+        let plusPrefixTable = []; // { prefix, k1, k2, k3, k4, k5, k6 }
+        let routePoints = [];     // { type: 'user' | 'station', lat, lon, desc, unitCount }
+        let routeHistory = [];    // Undo stack of { points, selectedIdx }
+        let redoHistory = [];     // Redo stack of { points, selectedIdx }
         let selectedIdx = -1;
         let blinkTimerID = null;
 
         window.onload = () => {
             loadPenaltyFactors();
             loadStationsFromStorage();
+            loadPlusPrefixFromCache();
+            fetchPlusPrefixCsv();
             refreshAll();
             window.addEventListener('resize', drawMap);
             document.addEventListener('click', (e) => {
@@ -298,6 +302,99 @@
                 }
             });
         };
+
+        /* PlusPrefix.csv Auto-Load & Parsing */
+        function parsePlusPrefixCsvText(text) {
+            const lines = (text || '').split(/\r?\n/).filter(l => l.trim().length > 0);
+            if (lines.length === 0) return [];
+            const rows = [];
+            for (let i = 0; i < lines.length; i++) {
+                const cols = parseCsvLine(lines[i]);
+                if (cols.length < 2) continue;
+                const prefix = (cols[0] || '').trim().toUpperCase();
+                if (i === 0 && prefix === 'PREFIX') continue;
+                if (!/^[23456789CFGHJMPQRVWX]{4}$/.test(prefix)) continue;
+                rows.push({
+                    prefix,
+                    k1: (cols[1] || '').trim().toLowerCase(),
+                    k2: (cols[2] || '').trim().toLowerCase(),
+                    k3: (cols[3] || '').trim().toLowerCase(),
+                    k4: (cols[4] || '').trim().toLowerCase(),
+                    k5: (cols[5] || '').trim().toLowerCase(),
+                    k6: (cols[6] || '').trim().toLowerCase()
+                });
+            }
+            return rows;
+        }
+
+        function loadPlusPrefixFromCache() {
+            const raw = localStorage.getItem(PLUS_PREFIX_STORAGE_KEY);
+            if (!raw) return;
+            try {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed)) plusPrefixTable = parsed;
+            } catch (e) {
+                plusPrefixTable = [];
+            }
+        }
+
+        function fetchPlusPrefixCsv() {
+            const url = `./PlusPrefix.csv?t=${Date.now()}`;
+            fetch(url, { cache: 'no-store' })
+                .then(res => {
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    return res.text();
+                })
+                .then(text => {
+                    const parsed = parsePlusPrefixCsvText(text);
+                    if (parsed.length > 0) {
+                        plusPrefixTable = parsed;
+                        localStorage.setItem(PLUS_PREFIX_STORAGE_KEY, JSON.stringify(parsed));
+                        const statusEl = document.getElementById('statusBar');
+                        if (statusEl && !statusEl.innerText) {
+                            statusEl.innerText = `PlusPrefix loaded: ${parsed.length} rows`;
+                        }
+                    }
+                })
+                .catch(() => {
+                    // Keep cached localStorage table if offline or opened via file://
+                });
+        }
+
+        function matchPlusPrefixByKeywords(contextText) {
+            const ctx = (contextText || '').toLowerCase().trim();
+            if (!ctx || plusPrefixTable.length === 0) return null;
+
+            let bestRow = null;
+            let bestScore = 0;
+
+            for (let i = 0; i < plusPrefixTable.length; i++) {
+                const row = plusPrefixTable[i];
+                let score = 0;
+
+                // Score each administrative level once: County (100) > Township (90) > Village (80)
+                if ((row.k1 && ctx.includes(row.k1)) || (row.k4 && ctx.includes(row.k4))) {
+                    score += 100;
+                }
+                if ((row.k2 && ctx.includes(row.k2)) || (row.k5 && ctx.includes(row.k5))) {
+                    score += 90;
+                }
+                if ((row.k3 && ctx.includes(row.k3)) || (row.k6 && ctx.includes(row.k6))) {
+                    score += 80;
+                }
+
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestRow = row;
+                }
+            }
+
+            if (bestScore > 0 && bestRow) {
+                const label = bestRow.k3 || bestRow.k6 || bestRow.k2 || bestRow.k5 || bestRow.k1 || bestRow.k4 || bestRow.prefix;
+                return { prefix: bestRow.prefix, score: bestScore, matchedLabel: label };
+            }
+            return null;
+        }
 
         /* Open Location Code (Plus Code) Decoder */
         const OLC_ALPHABET = '23456789CFGHJMPQRVWX';
@@ -333,13 +430,11 @@
             encLon = Math.min(encLon, 360 * 8000 - 1);
 
             let code = '';
-            // Only need the 4 pair digits (8 chars) before '+'
             const latDigits = [];
             const lonDigits = [];
             for (let i = 0; i < 4; i++) {
-                // Skip grid step (first step is at 1/8000 = 0.000125 deg -> pair index 4 down to 0)
                 if (i === 0) {
-                    encLat = Math.floor(encLat / 20); // discard finest pair
+                    encLat = Math.floor(encLat / 20);
                     encLon = Math.floor(encLon / 20);
                 }
                 latDigits.unshift(OLC_ALPHABET[encLat % 20]);
@@ -371,7 +466,6 @@
                 lonLo += lonIdx * lonRes;
             }
 
-            // Grid refinement for characters beyond the 10 pair digits
             if (clean.length > 10) {
                 for (let i = 10; i < clean.length; i++) {
                     const idx = OLC_ALPHABET.indexOf(clean[i]);
@@ -422,7 +516,7 @@
                 return { ok: true, lat: parts[0], lon: parts[1], kind: 'latlng' };
             }
 
-            // 2. Check Plus Code (strip any redundant affixed city/district text)
+            // 2. Check Plus Code (keep trailing locality text for PlusPrefix matching)
             const upper = trimmed.toUpperCase();
             const match = upper.match(/[23456789CFGHJMPQRVWX]{2,8}\+[23456789CFGHJMPQRVWX]{2,3}/);
             if (!match) {
@@ -431,6 +525,7 @@
 
             const token = match[0];
             const plusPos = token.indexOf('+');
+            const contextText = (trimmed.slice(0, match.index) + ' ' + trimmed.slice(match.index + token.length)).trim();
 
             // Full Plus Code (8 chars before '+')
             if (plusPos === 8) {
@@ -439,7 +534,28 @@
                 return { ok: true, lat: decoded.lat, lon: decoded.lon, kind: 'full_plus', token };
             }
 
-            // Short Plus Code (4 or 6 chars before '+')
+            // Short Plus Code (4 chars before '+') -> match PlusPrefix.csv first
+            if (plusPos === 4) {
+                const prefixMatch = matchPlusPrefixByKeywords(contextText);
+                if (prefixMatch) {
+                    const fullCode = prefixMatch.prefix + token;
+                    const decoded = decodeFullPlusCode(fullCode);
+                    if (decoded) {
+                        return {
+                            ok: true,
+                            lat: decoded.lat,
+                            lon: decoded.lon,
+                            kind: 'short_plus_prefix',
+                            token,
+                            prefix: prefixMatch.prefix,
+                            matchedLabel: prefixMatch.matchedLabel,
+                            score: prefixMatch.score
+                        };
+                    }
+                }
+            }
+
+            // Short Plus Code fallback (4 or 6 chars before '+') -> previous point / GoStation centroid
             if (plusPos === 4 || plusPos === 6) {
                 const ref = getReferenceCoordinate();
                 const recovered = recoverShortPlusCode(token, ref.lat, ref.lon);
@@ -576,7 +692,6 @@
                         ptType = 'station';
                         unitCount = parseInt(unitMatch[1], 10);
                     } else {
-                        // Also check if coordinate matches an existing imported GoStation (< 100 m)
                         for (let s = 0; s < stations.length; s++) {
                             if (haversineKm(lat, lon, stations[s].lat, stations[s].lon) < 0.1) {
                                 ptType = 'station';
@@ -798,6 +913,9 @@
             if (parsed.kind === 'full_plus') {
                 document.getElementById('statusBar').innerText =
                     `Plus Code ${parsed.token} → ${parsed.lat.toFixed(5)},${parsed.lon.toFixed(5)}`;
+            } else if (parsed.kind === 'short_plus_prefix') {
+                document.getElementById('statusBar').innerText =
+                    `${parsed.token} → ${parsed.prefix} (${parsed.matchedLabel}, score ${parsed.score}) → ${parsed.lat.toFixed(5)},${parsed.lon.toFixed(5)}`;
             } else if (parsed.kind === 'short_plus') {
                 document.getElementById('statusBar').innerText =
                     `Short Plus Code ${parsed.token} → ${parsed.lat.toFixed(5)},${parsed.lon.toFixed(5)} (via ${parsed.refSource})`;
