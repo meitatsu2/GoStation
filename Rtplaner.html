@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Route Planner v26.6</title>
+    <title>Route Planner v26.7</title>
     <style>
         * { font-size: 13pt; box-sizing: border-box; }
         body { font-family: sans-serif; background: #121212; color: white; margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 100vh; }
@@ -156,7 +156,7 @@
     </style>
 </head>
 <body>
-    <div class="title-ribbon">Route Planner v26.6</div>
+    <div class="title-ribbon">Route Planner v26.7</div>
 
     <div class="container">
         <!-- FILE Menu & Add Location Controls -->
@@ -174,7 +174,7 @@
             </div>
             <div class="row">
                 <input type="text" id="descInput" placeholder="Description">
-                <input type="text" id="coordInput" placeholder="LAT,LNG (e.g. 25.0478,121.5170)">
+                <input type="text" id="coordInput" placeholder="LAT,LNG or Plus Code">
                 <button id="btnAdd" onclick="addUserLocation()">Add</button>
             </div>
         </div>
@@ -298,6 +298,164 @@
                 }
             });
         };
+
+        /* Open Location Code (Plus Code) Decoder */
+        const OLC_ALPHABET = '23456789CFGHJMPQRVWX';
+        const OLC_PAIR_RESOLUTIONS = [20.0, 1.0, 0.05, 0.0025, 0.000125];
+        const OLC_GRID_ROWS = 5;
+        const OLC_GRID_COLS = 4;
+
+        function getReferenceCoordinate() {
+            // 1. Previous valid route point
+            for (let i = routePoints.length - 1; i >= 0; i--) {
+                if (typeof routePoints[i].lat === 'number' && !isNaN(routePoints[i].lat) &&
+                    typeof routePoints[i].lon === 'number' && !isNaN(routePoints[i].lon)) {
+                    return { lat: routePoints[i].lat, lon: routePoints[i].lon, source: 'previous route point' };
+                }
+            }
+            // 2. Fallback to centroid of imported GoStations
+            if (stations.length > 0) {
+                let sumLat = 0, sumLon = 0;
+                for (let i = 0; i < stations.length; i++) {
+                    sumLat += stations[i].lat;
+                    sumLon += stations[i].lon;
+                }
+                return { lat: sumLat / stations.length, lon: sumLon / stations.length, source: 'GoStation centroid' };
+            }
+            // 3. Final fallback if no route points and no stations are imported
+            return { lat: 25.0330, lon: 121.5654, source: 'default center' };
+        }
+
+        function olcEncodePairPrefix(lat, lon, prefixLength) {
+            let encLat = Math.floor((Math.min(Math.max(lat, -90), 90) + 90) * 8000);
+            let encLon = Math.floor((((lon + 180) % 360 + 360) % 360) * 8000);
+            encLat = Math.min(encLat, 180 * 8000 - 1);
+            encLon = Math.min(encLon, 360 * 8000 - 1);
+
+            let code = '';
+            // Only need the 4 pair digits (8 chars) before '+'
+            const latDigits = [];
+            const lonDigits = [];
+            for (let i = 0; i < 4; i++) {
+                // Skip grid step (first step is at 1/8000 = 0.000125 deg -> pair index 4 down to 0)
+                if (i === 0) {
+                    encLat = Math.floor(encLat / 20); // discard finest pair
+                    encLon = Math.floor(encLon / 20);
+                }
+                latDigits.unshift(OLC_ALPHABET[encLat % 20]);
+                lonDigits.unshift(OLC_ALPHABET[encLon % 20]);
+                encLat = Math.floor(encLat / 20);
+                encLon = Math.floor(encLon / 20);
+            }
+            for (let i = 0; i < 4; i++) {
+                code += latDigits[i] + lonDigits[i];
+            }
+            return code.slice(0, prefixLength);
+        }
+
+        function decodeFullPlusCode(code) {
+            const clean = code.replace('+', '');
+            let latLo = -90.0;
+            let lonLo = -180.0;
+            let latRes = 20.0;
+            let lonRes = 20.0;
+
+            const pairCount = Math.min(Math.floor(clean.length / 2), 5);
+            for (let i = 0; i < pairCount; i++) {
+                latRes = OLC_PAIR_RESOLUTIONS[i];
+                lonRes = OLC_PAIR_RESOLUTIONS[i];
+                const latIdx = OLC_ALPHABET.indexOf(clean[i * 2]);
+                const lonIdx = OLC_ALPHABET.indexOf(clean[i * 2 + 1]);
+                if (latIdx === -1 || lonIdx === -1) return null;
+                latLo += latIdx * latRes;
+                lonLo += lonIdx * lonRes;
+            }
+
+            // Grid refinement for characters beyond the 10 pair digits
+            if (clean.length > 10) {
+                for (let i = 10; i < clean.length; i++) {
+                    const idx = OLC_ALPHABET.indexOf(clean[i]);
+                    if (idx === -1) return null;
+                    const row = Math.floor(idx / OLC_GRID_COLS);
+                    const col = idx % OLC_GRID_COLS;
+                    latRes /= OLC_GRID_ROWS;
+                    lonRes /= OLC_GRID_COLS;
+                    latLo += row * latRes;
+                    lonLo += col * lonRes;
+                }
+            }
+
+            return {
+                lat: latLo + latRes / 2,
+                lon: lonLo + lonRes / 2
+            };
+        }
+
+        function recoverShortPlusCode(shortCode, refLat, refLon) {
+            const plusPos = shortCode.indexOf('+');
+            const paddingLen = 8 - plusPos;
+            const resolution = Math.pow(20, 2 - (paddingLen / 2));
+            const halfRes = resolution / 2;
+
+            const prefix = olcEncodePairPrefix(refLat, refLon, paddingLen);
+            const fullCode = prefix + shortCode;
+            const decoded = decodeFullPlusCode(fullCode);
+            if (!decoded) return null;
+
+            let lat = decoded.lat;
+            let lon = decoded.lon;
+
+            if (refLat + halfRes < lat && lat - resolution >= -90) lat -= resolution;
+            else if (refLat - halfRes > lat && lat + resolution <= 90) lat += resolution;
+
+            if (refLon + halfRes < lon) lon -= resolution;
+            else if (refLon - halfRes > lon) lon += resolution;
+
+            return { lat, lon, fullCode };
+        }
+
+        function parseLocationInput(rawStr) {
+            const trimmed = (rawStr || '').trim();
+            // 1. Check standard LAT,LNG
+            const parts = trimmed.split(',').map(p => parseFloat(p.trim()));
+            if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1]) && !trimmed.includes('+')) {
+                return { ok: true, lat: parts[0], lon: parts[1], kind: 'latlng' };
+            }
+
+            // 2. Check Plus Code (strip any redundant affixed city/district text)
+            const upper = trimmed.toUpperCase();
+            const match = upper.match(/[23456789CFGHJMPQRVWX]{2,8}\+[23456789CFGHJMPQRVWX]{2,3}/);
+            if (!match) {
+                return { ok: false, error: 'Invalid input. Enter LAT,LNG (e.g. 25.0478,121.5170) or a valid Plus Code (e.g. M2VX+GFJ or 7QQ3M2VX+GFJ).' };
+            }
+
+            const token = match[0];
+            const plusPos = token.indexOf('+');
+
+            // Full Plus Code (8 chars before '+')
+            if (plusPos === 8) {
+                const decoded = decodeFullPlusCode(token);
+                if (!decoded) return { ok: false, error: `Could not decode Plus Code: ${token}` };
+                return { ok: true, lat: decoded.lat, lon: decoded.lon, kind: 'full_plus', token };
+            }
+
+            // Short Plus Code (4 or 6 chars before '+')
+            if (plusPos === 4 || plusPos === 6) {
+                const ref = getReferenceCoordinate();
+                const recovered = recoverShortPlusCode(token, ref.lat, ref.lon);
+                if (!recovered) return { ok: false, error: `Could not recover short Plus Code: ${token}` };
+                return {
+                    ok: true,
+                    lat: recovered.lat,
+                    lon: recovered.lon,
+                    kind: 'short_plus',
+                    token,
+                    refSource: ref.source
+                };
+            }
+
+            return { ok: false, error: `Unsupported Plus Code format: ${token}` };
+        }
 
         /* Undo / Redo History Stack Helpers */
         function pushHistorySnapshot() {
@@ -618,16 +776,17 @@
         function addUserLocation() {
             const coordStr = document.getElementById('coordInput').value.trim();
             const desc = document.getElementById('descInput').value.trim() || 'User Point';
-            const parts = coordStr.split(',').map(p => parseFloat(p.trim()));
-            if (parts.length !== 2 || isNaN(parts[0]) || isNaN(parts[1])) {
-                alert('Please enter valid coordinates in LAT,LNG format (e.g. 25.0478,121.5170).');
+            const parsed = parseLocationInput(coordStr);
+            if (!parsed.ok) {
+                alert(parsed.error);
                 return;
             }
+
             pushHistorySnapshot();
             routePoints.push({
                 type: 'user',
-                lat: parts[0],
-                lon: parts[1],
+                lat: parsed.lat,
+                lon: parsed.lon,
                 desc: desc,
                 unitCount: 0
             });
@@ -635,6 +794,14 @@
             document.getElementById('coordInput').value = '';
             document.getElementById('descInput').value = '';
             refreshAll();
+
+            if (parsed.kind === 'full_plus') {
+                document.getElementById('statusBar').innerText =
+                    `Plus Code ${parsed.token} → ${parsed.lat.toFixed(5)},${parsed.lon.toFixed(5)}`;
+            } else if (parsed.kind === 'short_plus') {
+                document.getElementById('statusBar').innerText =
+                    `Short Plus Code ${parsed.token} → ${parsed.lat.toFixed(5)},${parsed.lon.toFixed(5)} (via ${parsed.refSource})`;
+            }
         }
 
         function renderList() {

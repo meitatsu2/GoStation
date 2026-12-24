@@ -922,3 +922,118 @@ Tap the coordinates (or copy them from the search bar) to copy them to your clip
 
 For a quick visual walkthrough of these steps, check out [How To Find Coordinates In Google Maps (2026) (Best Method)](https://www.youtube.com/watch?v=tw09rL9CX2k). It demonstrates dropping a pin and copying exact latitude and longitude directly inside the mobile app.
 
+# COMMENT 21:
+
+I can find and copy only 'Plus code' for a pinned position, instead of LAT,LNG coordinates in the information card of mobile andriod google map. any comment about this problem?
+
+# GEMINI 21:
+
+Yes—this is a widespread behavior after recent Google Maps Android updates. Google redesigned the Dropped Pin information card to prioritize **Plus Codes** (their open-source alphanumeric grid system) over raw decimal `LAT,LNG` coordinates.
+
+### Why This Happens
+
+* **Intentional UI Simplification:** Google's newer Android Maps interface displays the Plus Code inside the bottom card because it is shorter and easier for everyday sharing than decimal latitude/longitude.
+* **Inconsistent Coordinate Placement:** Users on recent builds report that decimal `LAT,LNG` coordinates are no longer reliably shown on the bottom sheet—they sometimes appear only in the **top search bar**, sometimes only when expanding the street address dropdown, and occasionally nowhere on the card at all.
+
+### Best Workarounds for Your Workflow
+
+1. **Check the Top Search Bar First:** After dropping a pin on an unlabeled area, tap the **search bar at the very top** of the app—on many Android versions, Google Maps puts the exact `LAT,LNG` numbers there even when the bottom card only shows a Plus Code.
+2. **Decode the Plus Code Directly:** A Plus Code is just a compact, base-20 encoding of latitude and longitude (exact to roughly ~14 meters for a standard 8-character code). If you copy a full Plus Code (e.g., `7QQ3269F+W2`), you can convert it straight into `LAT,LNG` mathematically without an internet connection or API key.
+
+If you're copying Plus Codes on your phone regularly, the cleanest fix for your Route Planner is adding **Plus Code decoding** directly into `Rtplaner.html` so you can paste a Plus Code into the `LAT,LNG` box and have it convert automatically.
+
+# COMMENT 22:
+
+1. I want the input box for location code accept both 'LAT,LNG' and plus code.
+2. when the auto plan button clicked, the script automatically identify category of the input code, remove redundant information affixed to legal plus code if any and transfer it to LAT,LNG type in case of plus code to write it to the list in LAT,LNG code.
+3. Show me the logic if the above measures possible or the reason if unavailable for my approval.
+
+# GEMINI 22:
+
+Yes, this is **fully possible** to do locally inside `Rtplaner.html` without any API key or internet connection—with one important caveat regarding **short Plus Codes** (like `269F+W2 桃園市大園區` instead of a full 10-character code like `7QQ3269F+W2`).
+
+Here is the exact logic for your approval before I update `Rtplaner.html`.
+
+### 1. Input Acceptance (`addUserLocation()`)
+
+Instead of immediately rejecting non-`LAT,LNG` text with an alert, the `coordInput` box will accept either format and store it into `routePoints`:
+
+* **If it matches `LAT,LNG`:** Parses and stores normally (`type: 'user', lat, lon, desc, unitCount: 0`).
+* **If it looks like a Plus Code (contains `+`):** Stores it temporarily as a pending Plus Code entry (e.g., `type: 'user', rawCode: inputStr, lat: null, lon: null, desc, unitCount: 0`).
+* The list displays the raw code in place of `LAT,LNG`, and `drawMap()` / `updateDebugAndExport()` simply skip any point where `lat === null` until **Auto Plan** converts it.
+
+
+
+### 2. Automatic Identification & Cleaning (Inside `runAutoPlanner()`)
+
+When **Auto Plan GoStations** is clicked, before snapping or running the DP solver, the script iterates through `routePoints` and processes every entry that has a `rawCode` (or non-numeric coordinates):
+
+1. **Strip Redundant Affixed Text:**
+* Google Maps on Android often copies a Plus Code with trailing city/district text (e.g., `"269F+W2 桃園市大園區"` or `"7QQ3269F+W2, Dayuan"`).
+* Using the regex:
+```javascript
+const match = raw.toUpperCase().match(/[23456789CFGHJMPQRVWX]{2,8}\+[23456789CFGHJMPQRVWX]{2,3}/);
+
+```
+
+
+* This cleanly extracts only the legal Plus Code token (using the official Open Location Code alphabet, which excludes ambiguous characters like `0, 1, A, E, I, L, O, S, U, Z`).
+
+
+2. **Decode Plus Code to `LAT,LNG`:**
+* **Full Plus Code (8 chars before `+`, e.g., `7QQ3269F+W2`):** Decodes directly to exact decimal `lat, lon` (center of the grid box, ~14 m accuracy) purely mathematically using Open Location Code base-20 decoding.
+* **Short Plus Code (4–6 chars before `+`, e.g., `269F+W2`):** Needs a **reference coordinate** (`refLat, refLon`) to recover the missing prefix. The script can automatically use:
+1. The previous valid point in the list (or the first valid point in the list), or
+2. A fallback Taiwan reference center (e.g., `25.0330, 121.5654` for Taipei / `25.0, 121.2` for Taoyuan—or the centroid of your imported `stations` in `localStorage`!).
+
+
+* Because Taiwan spans only ~395 km north-to-south and a 4-character short code covers a ~1° × 1° (~111 km) area, using the nearest/previous valid point or Taiwan station centroid will recover most short codes reliably—though a **full Plus Code** is always unambiguous.
+
+
+
+
+3. **Write Back to List as `LAT,LNG`:**
+* Once decoded, the script overwrites the entry's `lat` and `lon`, clears `rawCode`, updates the list display to show `LAT,LNG` (to 5 decimal places, matching existing rows), and proceeds with station snapping (`< 100 m`) and DP routing.
+* If a pasted Plus Code is invalid or cannot be decoded, the script alerts you with the row number/description and stops Auto Plan safely instead of corrupting the route.
+
+
+
+### Approval Check
+
+Please confirm:
+
+1. Should **short Plus Codes** (like `269F+W2`) be recovered using the **previous valid route point** (falling back to the **centroid of your imported GoStations**)?
+2. Should the conversion happen **only when clicking Auto Plan** (as you specified), leaving the raw Plus Code visible in the list until then?
+
+Once you approve, I will generate the updated `Rtplaner.html`.
+
+# COMMENT 23:
+Approve the logic in the following condition:
+1. **short Plus Codes** (like `M2VX+GFJ`) shall be recovered using the **previous valid route point** (falling back to the **centroid of the imported GoStations**)
+2. The conversion happen when clicking Add.
+
+# GEMINI 23:
+
+Here is the updated Rtplaner.html (v26.7) implementing your approved Open Location Code (Plus Code) decoding logic directly inside the Add button workflow:
+
+What Was Added
+Immediate Conversion on Add:
+
+The coordInput box now accepts both standard LAT,LNG and Plus Codes (e.g., full 7QQ3M2VX+GFJ, short M2VX+GFJ, or pasted with trailing text like M2VX+GFJ 桃園市大園區).
+
+Redundant text affixed to a legal Plus Code is automatically stripped using the official Open Location Code regex ([23456789CFGHJMPQRVWX]{2,8}\+[23456789CFGHJMPQRVWX]{2,3}).
+
+Once decoded, it is written straight into the route list as decimal LAT,LNG.
+
+Short Plus Code Reference Recovery:
+
+If a short Plus Code (like M2VX+GFJ) is entered, it recovers the missing prefix using the previous valid route point in routePoints.
+
+If the list is empty (or has no valid coordinates yet), it falls back to the centroid of your imported GoStations in localStorage (and if no stations are imported yet, defaults to 25.0330, 121.5654).
+
+All Existing Features Preserved:
+
+FILE menu (CSV Import/Export), Move label and spacing, UNDO (↺) / REDO (↻), blinking selection, Max Swap Range (km) placement, Penalty Factor Tuning, and Google Maps two-wheeler URL export remain strictly unchanged.
+
+
+
