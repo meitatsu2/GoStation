@@ -1367,3 +1367,127 @@ Instead of 'Refresh GEO' button, automatically download PlusPrefix.csv data to t
 'Refresh GEO' button is not necessary.
 Show me the complete PlusPrefix.csv for Taiwan now.
 Wait for my next command to provide the revised complete Rtplaner.html.
+
+# COMMENT 28:
+
+1. The relationship between administrative address and prefix of plus code is not unique to each other, they are not one to one. So I want to thoroughly modify the logic to make the complete plus code.
+2. Refer to the attached .csv file with administrative areas in Taiwan, please complete this csv with the field of 'PlusCode', 'K1', 'K2', 'K4' and 'K5' where 'PlusCode' is 8-letter plus code inside any point of the district / township, 'K1' and 'K2' are pinyin corresponding to 'K4' and 'K5' excluding the affixed '鄉', '鎮', '市' or '區'
+3. the above csv file will be saved in the name of 'PlusCode.csv' in the repository to replace the function of existing 'PlusPrefix.csv'
+4. Show me the complete PlusCode.csv for my next instruction on revised logic for Rtplaner.html.
+
+# COMMENT 29:
+1. Good job to get me a complete PlusCode.csv.
+2. with the above data, the logic of Rtplaner.html to address Plus Code will be modified as follows.
+3. if the coordinates input by the user is identified as 4-letter+??...., find the best matched city/township in PlusCode.csv
+4. iterate to prefix leading 4-letter plus code (7QQ3, 7QP2, 7QP3,7QM2, 7QM3, 7QJ2, 7QJ3, 7QH2,7QH3, 7PMX) to the user input 4-letter code to compare with the plus code in the matched record found in PlusCode.csv in distance. the closest one will be selected as the correct prefixed leading code.
+5. convert the complete 8-letter code+?? to LAT,LNG coordinates and add to the list.
+6. Show me the revised logic for my approval. 
+
+# GEMINI 29:
+
+This revised logic is **100% mathematically sound and resolves the boundary-straddling issue completely**—even when a single county or township crosses a $1^\circ \times 1^\circ$ grid line (like Gongliao between `7QQ3` and `7QQ4`, or Hengchun between `7QH2` and `7QJ2`).
+
+Here is the exact revised logic for your review and approval before I generate the updated **`Rtplaner.html`**.
+
+---
+
+### 1. Data Loading (`PlusCode.csv`)
+
+* On page load/refresh (`window.onload`), `Rtplaner.html` automatically fetches `./PlusCode.csv?t=${Date.now()}` into memory (`plusCodeTable`) and caches it to `localStorage` (under `rtplaner_plus_code_v1`) as an offline fallback.
+* Each parsed record stores: `{ plusCode, k1, k2, k4, k5, lat, lon }`.
+* The 8-character `PlusCode` in `PlusCode.csv` is decoded **once** at load time into its reference `(lat, lon)` so distance comparisons during `Add` are instantaneous.
+
+
+
+---
+
+### 2. Candidate Leading 4-Letter Prefixes
+
+I recommend including **`7QQ4`** (Gongliao / easternmost New Taipei) and **`7QQ2`** (Hsinchu coast) in addition to your 10 prefixes, or keeping your exact list:
+
+```javascript
+const CANDIDATE_PREFIXES = [
+    '7QQ3', '7QQ4', '7QQ2',
+    '7QP2', '7QP3',
+    '7QM2', '7QM3',
+    '7QJ2', '7QJ3',
+    '7QH2', '7QH3',
+    '7PMX'
+];
+
+```
+
+*(If you prefer strictly only the 10 prefixes you listed, I can drop `7QQ4` and `7QQ2`.)*
+
+---
+
+### 3. Step-by-Step Resolution Logic on Clicking `Add`
+
+1. **Detect Input Format:**
+* If the input matches decimal `LAT,LNG` (no `+`), parse and add directly.
+* If it matches a legal Plus Code regex (`[23456789CFGHJMPQRVWX]{2,8}\+[23456789CFGHJMPQRVWX]{2,3}`):
+* **Full Code (8 chars before `+`, e.g., `7QQ3M2VX+GFJ`):** Decode directly via `decodeFullPlusCode(token)`.
+* **Short Code (4 chars before `+`, e.g., `M2VX+GFJ` or `2264+GV Gongliao District, New Taipei City`):** Extract `shortCode` and keep the remaining text as `contextText`.
+
+
+
+
+2. **Find the Best Matched City / Township in `PlusCode.csv`:**
+* Score every row in `plusCodeTable` against `contextText` (case-insensitive, scoring each level **once**):
+* `+100` if `K1` (English County/City) or `K4` (Chinese County/City) matches `contextText`.
+* `+90` if `K2` (English District/Township) or `K5` (Chinese District/Township) matches `contextText`.
+
+
+* Select the highest-scoring row (`bestRow`), which provides the reference coordinate `(refLat, refLon)` decoded from `bestRow.plusCode`.
+
+
+3. **Iterate Candidate 4-Letter Prefixes & Pick Closest Distance:**
+* For each `prefix` in `CANDIDATE_PREFIXES`:
+* Build `candidateFull = prefix + shortCode`.
+* Decode `candidateFull` to `(candLat, candLon)` via `decodeFullPlusCode()`.
+* Compute `d = haversineKm(candLat, candLon, refLat, refLon)`.
+
+
+* Keep the `prefix` and `(candLat, candLon)` with the **minimum distance `d`**.
+
+
+4. **Fallback (If No Keyword Matched in `PlusCode.csv`):**
+* If `contextText` is empty or no row scores `> 0`, use the existing `getReferenceCoordinate()` (**previous valid route point → GoStation centroid → default center**) as `(refLat, refLon)` and run the same prefix-iteration step above.
+
+
+5. **Convert & Add to Route List:**
+* Write the winning `(lat, lon)` to `routePoints`, refresh the map and list, and show a concise confirmation in `#statusBar`:
+* e.g., `2264+GV → 7QQ42264+GV (Gongliao, 6.2 km from ref) → 25.00580,121.97002`
+
+
+
+
+
+---
+
+### Approval Check
+
+1. Should I include **`7QQ4`** and **`7QQ2`** in `CANDIDATE_PREFIXES` (so Gongliao and Hsinchu coast always resolve accurately across the 122°E / 121°E lines)?
+2. Confirm to proceed and I will generate the complete revised **`Rtplaner.html`**.
+
+# COMMENT 30:
+
+1. Approve to include 7QQ4 and 7QQ2.
+2. The fields  lat and lon are not included in existing PlusCode.csv, do you mean to add those fields and data into the csv? if yes, provide me the complete revised PlusCode.csv before I approve to provide html code.
+
+# GEMINI 30:
+
+No—you do **not** need to add `lat` and `lon` columns to `PlusCode.csv`. Your existing 5-column `PlusCode.csv` (`PlusCode,K1,K2,K4,K5`) stays completely unchanged.
+
+In my previous message, I meant that **JavaScript computes `lat` and `lon` in memory** when `Rtplaner.html` loads `PlusCode.csv`—by passing each row's 8-character `PlusCode` through `decodeFullPlusCode()` once at startup:
+
+```javascript
+const decoded = decodeFullPlusCode(plusCode); // e.g. "7QQ34PHR" -> { lat: 25.12875, lon: 121.74125 }
+
+```
+
+This keeps `PlusCode.csv` compact and easy to maintain with only the 5 columns you already have (`PlusCode, K1, K2, K4, K5`), while still making distance comparisons instantaneous when you click **Add**.
+
+Let me know if you approve keeping `PlusCode.csv` as-is (with `lat`/`lon` decoded in memory on load) and including **`7QQ4`** and **`7QQ2`** in `CANDIDATE_PREFIXES`, and I will generate the complete revised **`Rtplaner.html`**.
+
+
