@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Route Planner v26.9</title>
+    <title>Route Planner v27.0</title>
     <style>
         * { font-size: 13pt; box-sizing: border-box; }
         body { font-family: sans-serif; background: #121212; color: white; margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 100vh; }
@@ -27,6 +27,9 @@
         }
         #btnAdd { background: #3498db; color: #fff; }
         #btnAdd:hover { background: #2980b9; }
+        #plusCodeCountBadge {
+            font-size: 10pt; color: #1abc9c; font-family: monospace; white-space: nowrap;
+        }
 
         /* FILE Menu Dropdown */
         .file-menu { position: relative; display: inline-block; }
@@ -46,6 +49,15 @@
         }
         .file-dropdown button:last-child { border-bottom: none; }
         .file-dropdown button:hover { background: #34495e; color: #f1ed0f; }
+
+        /* Per-Item Status Bar Above Route List */
+        #itemStatusBar {
+            font-size: 10pt; color: #f1ed0f; font-family: monospace;
+            background: #141414; border: 1px solid #333; border-radius: 4px;
+            padding: 6px 10px; margin-bottom: 8px; min-height: 28px;
+            word-break: break-word; line-height: 1.3;
+        }
+        #itemStatusBar.warn { color: #ff6b4a; border-color: #c0392b; }
 
         .list-wrapper { display: flex; gap: 8px; align-items: stretch; }
         #routeList {
@@ -156,7 +168,7 @@
     </style>
 </head>
 <body>
-    <div class="title-ribbon">Route Planner v26.9</div>
+    <div class="title-ribbon">Route Planner v27.0</div>
 
     <div class="container">
         <!-- FILE Menu & Add Location Controls -->
@@ -176,11 +188,13 @@
                 <input type="text" id="descInput" placeholder="Description">
                 <input type="text" id="coordInput" placeholder="LAT,LNG or Plus Code">
                 <button id="btnAdd" onclick="addUserLocation()">Add</button>
+                <span id="plusCodeCountBadge">PlusCode: 0</span>
             </div>
         </div>
 
-        <!-- Framed Route List with Move Up/Down, Delete, Undo & Redo -->
+        <!-- Framed Route List with Active Item Status Above, Move Up/Down, Delete, Undo & Redo -->
         <div class="panel">
+            <div id="itemStatusBar">Active item status will appear here.</div>
             <div class="list-wrapper">
                 <div id="routeList"></div>
                 <div class="list-controls">
@@ -270,15 +284,7 @@
         const STORAGE_KEY = 'gostation_radar_buffer_v26_7';
         const PENALTY_STORAGE_KEY = 'rtplaner_penalty_factors_v1';
         const PLUS_CODE_STORAGE_KEY = 'rtplaner_plus_code_v1';
-
-        const CANDIDATE_PREFIXES = [
-            '7QQ3', '7QQ4', '7QQ2',
-            '7QP2', '7QP3',
-            '7QM2', '7QM3',
-            '7QJ2', '7QJ3',
-            '7QH2', '7QH3',
-            '7PMX'
-        ];
+        const PLUS_CODE_SANITY_KM = 35;
 
         const DEFAULT_PENALTIES = {
             distWeight: 1.0,
@@ -290,11 +296,12 @@
         };
 
         let penaltyFactors = { ...DEFAULT_PENALTIES };
-        let stations = [];      // { name, lat, lon, unitCount }
-        let plusCodeTable = []; // { plusCode, k1, k2, k4, k5, lat, lon }
-        let routePoints = [];   // { type: 'user' | 'station', lat, lon, desc, unitCount }
-        let routeHistory = [];  // Undo stack of { points, selectedIdx }
-        let redoHistory = [];   // Redo stack of { points, selectedIdx }
+        let stations = [];          // { name, lat, lon, unitCount }
+        let plusCodeTable = [];     // { plusCode, k1, k2, k4, k5, lat, lon }
+        let candidatePrefixes = []; // Dynamically extracted unique 4-char prefixes from PlusCode.csv
+        let routePoints = [];       // { type: 'user' | 'station', lat, lon, desc, unitCount, status?, isWarn? }
+        let routeHistory = [];      // Undo stack of { points, selectedIdx }
+        let redoHistory = [];       // Redo stack of { points, selectedIdx }
         let selectedIdx = -1;
         let blinkTimerID = null;
 
@@ -357,13 +364,36 @@
             };
         }
 
+        function updatePlusCodeBadge(isError = false) {
+            const badge = document.getElementById('plusCodeCountBadge');
+            if (!badge) return;
+            if (isError && plusCodeTable.length === 0) {
+                badge.innerText = 'PlusCode: Error';
+                badge.style.color = '#e74c3c';
+            } else {
+                badge.innerText = `PlusCode: ${plusCodeTable.length} (${candidatePrefixes.length} prefixes)`;
+                badge.style.color = plusCodeTable.length > 0 ? '#1abc9c' : '#e74c3c';
+            }
+        }
+
+        function rebuildCandidatePrefixes(rows) {
+            const prefixSet = new Set();
+            for (let i = 0; i < rows.length; i++) {
+                if (rows[i].plusCode && rows[i].plusCode.length >= 4) {
+                    prefixSet.add(rows[i].plusCode.slice(0, 4).toUpperCase());
+                }
+            }
+            candidatePrefixes = Array.from(prefixSet);
+        }
+
         /* PlusCode.csv Auto-Load & In-Memory Reference Coordinate Decoding */
         function parsePlusCodeCsvText(text) {
             const lines = (text || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim().length > 0);
             if (lines.length === 0) return [];
             const rows = [];
             for (let i = 0; i < lines.length; i++) {
-                const cols = parseCsvLine(lines[i]);
+                const line = lines[i];
+                const cols = line.includes('\t') ? line.split('\t').map(s => s.trim()) : parseCsvLine(line);
                 if (cols.length < 3) continue;
                 const plusCode = (cols[0] || '').trim().toUpperCase();
                 if (i === 0 && plusCode === 'PLUSCODE') continue;
@@ -385,13 +415,21 @@
 
         function loadPlusCodeFromCache() {
             const raw = localStorage.getItem(PLUS_CODE_STORAGE_KEY);
-            if (!raw) return;
+            if (!raw) {
+                updatePlusCodeBadge(false);
+                return;
+            }
             try {
                 const parsed = JSON.parse(raw);
-                if (Array.isArray(parsed)) plusCodeTable = parsed;
+                if (Array.isArray(parsed)) {
+                    plusCodeTable = parsed;
+                    rebuildCandidatePrefixes(plusCodeTable);
+                }
             } catch (e) {
                 plusCodeTable = [];
+                candidatePrefixes = [];
             }
+            updatePlusCodeBadge(false);
         }
 
         function fetchPlusCodeCsv() {
@@ -405,15 +443,15 @@
                     const parsed = parsePlusCodeCsvText(text);
                     if (parsed.length > 0) {
                         plusCodeTable = parsed;
+                        rebuildCandidatePrefixes(plusCodeTable);
                         localStorage.setItem(PLUS_CODE_STORAGE_KEY, JSON.stringify(parsed));
-                        const statusEl = document.getElementById('statusBar');
-                        if (statusEl && !statusEl.innerText) {
-                            statusEl.innerText = `PlusCode.csv loaded: ${parsed.length} areas`;
-                        }
+                        updatePlusCodeBadge(false);
+                    } else {
+                        updatePlusCodeBadge(true);
                     }
                 })
                 .catch(() => {
-                    // Keep cached localStorage table if offline or opened via file://
+                    updatePlusCodeBadge(true);
                 });
         }
 
@@ -471,9 +509,10 @@
         }
 
         function resolveShortCodeByPrefixIteration(shortCode, refLat, refLon) {
+            if (candidatePrefixes.length === 0) return null;
             let best = null;
-            for (let i = 0; i < CANDIDATE_PREFIXES.length; i++) {
-                const prefix = CANDIDATE_PREFIXES[i];
+            for (let i = 0; i < candidatePrefixes.length; i++) {
+                const prefix = candidatePrefixes[i];
                 const candidateFull = prefix + shortCode;
                 const decoded = decodeFullPlusCode(candidateFull);
                 if (!decoded) continue;
@@ -503,7 +542,7 @@
             const upper = trimmed.toUpperCase();
             const match = upper.match(/[23456789CFGHJMPQRVWX]{2,8}\+[23456789CFGHJMPQRVWX]{2,3}/);
             if (!match) {
-                return { ok: false, error: 'Invalid input. Enter LAT,LNG (e.g. 25.0478,121.5170) or a valid Plus Code (e.g. 2264+GV Gongliao District, New Taipei City).' };
+                return { ok: false, error: 'Invalid input. Enter LAT,LNG (e.g. 25.0478,121.5170) or a valid Plus Code (e.g. 3PQ8+GQG Haikou Village, Checheng Township, Pingtung County).' };
             }
 
             const token = match[0];
@@ -517,8 +556,11 @@
                 return { ok: true, lat: decoded.lat, lon: decoded.lon, kind: 'full_plus', token };
             }
 
-            // Short 4-letter+?? Plus Code -> match PlusCode.csv then iterate CANDIDATE_PREFIXES
+            // Short 4-letter+?? Plus Code -> match PlusCode.csv then iterate dynamic candidatePrefixes
             if (plusPos === 4) {
+                if (candidatePrefixes.length === 0) {
+                    return { ok: false, error: 'PlusCode.csv is not loaded, so short Plus Codes cannot be resolved. Use LAT,LNG or a full 8-letter Plus Code.' };
+                }
                 const adminMatch = findBestAdminArea(contextText);
                 const ref = adminMatch
                     ? { lat: adminMatch.row.lat, lon: adminMatch.row.lon, source: adminMatch.matchedLabel }
@@ -535,11 +577,34 @@
                     token,
                     fullCode: resolved.fullCode,
                     matchedLabel: ref.source,
-                    distKm: resolved.distKm
+                    distKm: resolved.distKm,
+                    isAdminMatch: Boolean(adminMatch)
                 };
             }
 
             return { ok: false, error: `Unsupported Plus Code format: ${token}` };
+        }
+
+        /* Active Item Status Display (Above Route List) */
+        function updateItemStatusBar() {
+            const bar = document.getElementById('itemStatusBar');
+            if (!bar) return;
+
+            if (selectedIdx < 0 || selectedIdx >= routePoints.length) {
+                bar.className = '';
+                bar.innerText = routePoints.length === 0
+                    ? 'Active item status will appear here.'
+                    : 'Select an item in the list to view its status.';
+                return;
+            }
+
+            const pt = routePoints[selectedIdx];
+            bar.className = pt.isWarn ? 'warn' : '';
+            if (pt.status) {
+                bar.innerText = pt.status;
+            } else {
+                bar.innerText = `Active: ${pt.desc} (${pt.lat.toFixed(5)},${pt.lon.toFixed(5)})`;
+            }
         }
 
         /* Undo / Redo History Stack Helpers */
@@ -675,7 +740,9 @@
                         lat: lat,
                         lon: lon,
                         desc: name,
-                        unitCount: unitCount
+                        unitCount: unitCount,
+                        status: `Imported from ${file.name} (${lat.toFixed(5)},${lon.toFixed(5)})`,
+                        isWarn: false
                     });
                 }
 
@@ -851,6 +918,7 @@
 
         function refreshAll() {
             renderList();
+            updateItemStatusBar();
             updateUndoRedoButtons();
             updateBlinkTimer();
             drawMap();
@@ -866,26 +934,34 @@
                 return;
             }
 
+            let statusText = `LAT,LNG → ${parsed.lat.toFixed(5)},${parsed.lon.toFixed(5)}`;
+            let isWarn = false;
+
+            if (parsed.kind === 'full_plus') {
+                statusText = `Plus Code ${parsed.token} → ${parsed.lat.toFixed(5)},${parsed.lon.toFixed(5)}`;
+            } else if (parsed.kind === 'short_plus_iter') {
+                if (parsed.isAdminMatch && parsed.distKm > PLUS_CODE_SANITY_KM) {
+                    isWarn = true;
+                    statusText = `⚠ WARN (${parsed.distKm.toFixed(1)} km > ${PLUS_CODE_SANITY_KM} km): ${parsed.token} → ${parsed.fullCode} (${parsed.matchedLabel}) → ${parsed.lat.toFixed(5)},${parsed.lon.toFixed(5)}`;
+                } else {
+                    statusText = `${parsed.token} → ${parsed.fullCode} (${parsed.matchedLabel}, ${parsed.distKm.toFixed(1)} km) → ${parsed.lat.toFixed(5)},${parsed.lon.toFixed(5)}`;
+                }
+            }
+
             pushHistorySnapshot();
             routePoints.push({
                 type: 'user',
                 lat: parsed.lat,
                 lon: parsed.lon,
                 desc: desc,
-                unitCount: 0
+                unitCount: 0,
+                status: statusText,
+                isWarn: isWarn
             });
             selectedIdx = routePoints.length - 1;
             document.getElementById('coordInput').value = '';
             document.getElementById('descInput').value = '';
             refreshAll();
-
-            if (parsed.kind === 'full_plus') {
-                document.getElementById('statusBar').innerText =
-                    `Plus Code ${parsed.token} → ${parsed.lat.toFixed(5)},${parsed.lon.toFixed(5)}`;
-            } else if (parsed.kind === 'short_plus_iter') {
-                document.getElementById('statusBar').innerText =
-                    `${parsed.token} → ${parsed.fullCode} (${parsed.matchedLabel}, ${parsed.distKm.toFixed(1)} km) → ${parsed.lat.toFixed(5)},${parsed.lon.toFixed(5)}`;
-            }
         }
 
         function renderList() {
@@ -909,6 +985,7 @@
         function selectItem(idx) {
             selectedIdx = idx;
             renderList();
+            updateItemStatusBar();
             updateBlinkTimer();
             drawMap();
         }
@@ -1250,8 +1327,20 @@
             const path = [];
             let cur = N - 1;
             while (cur !== -1) {
-                path.unshift(nodes[cur]);
-                cur = prev[cur];
+                const prevIdx = prev[cur];
+                let hopKm = 0;
+                let stepCost = 0;
+                if (prevIdx !== -1) {
+                    hopKm = haversineKm(nodes[prevIdx].lat, nodes[prevIdx].lon, nodes[cur].lat, nodes[cur].lon);
+                    stepCost = dist[cur] - dist[prevIdx];
+                }
+                const ptCopy = { ...nodes[cur] };
+                if (cur !== 0 && cur !== N - 1) {
+                    ptCopy.status = `Auto GoStation | Dist from prev: ${hopKm.toFixed(2)} km | Cost: ${stepCost.toFixed(2)}`;
+                    ptCopy.isWarn = hopKm > workingRange;
+                }
+                path.unshift(ptCopy);
+                cur = prevIdx;
             }
 
             let overRangeCount = 0;
@@ -1303,7 +1392,9 @@
                         lat: nearest.lat,
                         lon: nearest.lon,
                         desc: nearest.name,
-                        unitCount: nearest.unitCount
+                        unitCount: nearest.unitCount,
+                        status: `Snapped to ${nearest.name} (${(minD * 1000).toFixed(0)} m from original)`,
+                        isWarn: false
                     };
                 }
                 return pt;
