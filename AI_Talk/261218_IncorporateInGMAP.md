@@ -1719,3 +1719,396 @@ For auto-generated GoStations inserted by Auto Plan GoStations, displays the str
 Auto GoStation | Dist from prev: X.XX km | Cost: Y.YY
 
 Preserves Everything Else: FILE menu (CSV Import/Export), Move tag & spacing, UNDO (↺) / REDO (↻), blinking selection, Max Swap Range (km), Penalty Factor Tuning, and Google Maps two-wheeler URL export.
+
+# COMMENT 34:
+
+1. Route planner v27.0 shows plusCode: 368 (13 prefixes) successfully loaded.
+2. the user input plus code "3PR9+628 Haikou Village, Checheng Township, Pingtung County" (LAT22.0905373, LNG120.7175833 in google map) was failed to be correctly interpreted by the revised script.
+3. The user input plus code was interpreted as 7QM23PR9+628 (pingtung) -> 23.09054, 120.71758 by this script.
+4. show me what went wrong and how to fix it?
+
+# GEMINI 34:
+
+Look at the status output you got:
+`7QM23PR9+628 (pingtung) -> 23.09054, 120.71758`
+
+That single word **`(pingtung)`** pinpoints the exact bug immediately.
+
+### What Went Wrong
+
+In `findBestAdminArea()`, the scoring loop checked **every row** in `PlusCode.csv` and awarded `+100` for matching `Pingtung` and `+90` for matching `Checheng`:
+
+```javascript
+if (score > bestScore) {
+    bestScore = score;
+    bestRow = row;
+}
+
+```
+
+Because **it only matched `(pingtung)` instead of `(checheng)`**, it stopped at a row in **Pingtung County** with `score = 100` (northern Pingtung, near the **23°N** boundary where **`7QM2`** is closer than `7QJ2`) and **never matched `checheng`** (`score = 190`).
+
+There are two exact reasons `row.k2` (`checheng`) didn't match your input:
+
+1. **Typo or extra whitespace / hidden character in `PlusCode.csv`:** If the `K2` column for Checheng is `"checheng township"` or has a slight spelling difference, `ctx.includes("checheng township")` might fail if the CSV has a different suffix or typo—or if `K2` matched `Checheng` with `score = 190`, `bestRow.k2` would have been displayed as `(checheng)`, **not** `(pingtung)`.
+2. **Wait—look at the label line in `findBestAdminArea()`:**
+```javascript
+const label = bestRow.k2 || bestRow.k5 || bestRow.k1 || bestRow.k4 || bestRow.plusCode;
+
+```
+
+
+Because `label` checks `bestRow.k2` **first**, the fact that it printed **`(pingtung)`** means the winning `bestRow` literally had **`k2 === ""` (empty)**—or `k2 === "pingtung"`—and it was a **county-level row** (e.g., `Pingtung City` / `Pingtung County`), NOT the Checheng row!
+
+---
+
+### How to Fix It
+
+#### 1. Give `K2` / `K5` (Township/District) higher weight than `K1` / `K4` (County/City), and normalize both strings
+
+Strip common suffixes (`county`, `city`, `township`, `district`, `village`) and extra spaces when comparing, and ensure a township match (`+150`) always outweighs a bare county match (`+100`):
+
+```javascript
+function normalizeAdminText(str) {
+    return (str || '')
+        .toLowerCase()
+        .replace(/\b(county|city|township|district|village)\b/g, ' ')
+        .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
+        .trim();
+}
+
+function findBestAdminArea(contextText) {
+    const ctx = normalizeAdminText(contextText);
+    if (!ctx || plusCodeTable.length === 0) return null;
+
+    let bestRow = null;
+    let bestScore = 0;
+
+    for (let i = 0; i < plusCodeTable.length; i++) {
+        const row = plusCodeTable[i];
+        let score = 0;
+
+        const k1 = normalizeAdminText(row.k1);
+        const k4 = (row.k4 || '').toLowerCase().trim();
+        const k2 = normalizeAdminText(row.k2);
+        const k5 = (row.k5 || '').toLowerCase().trim();
+
+        if ((k1 && ctx.includes(k1)) || (k4 && ctx.includes(k4))) {
+            score += 100;
+        }
+        if ((k2 && ctx.includes(k2)) || (k5 && ctx.includes(k5))) {
+            score += 150; // Township match must beat a county-only row
+        }
+
+        if (score > bestScore) {
+            bestScore = score;
+            bestRow = row;
+        }
+    }
+
+    if (bestScore > 0 && bestRow) {
+        const label = bestRow.k2 || bestRow.k5 || bestRow.k1 || bestRow.k4 || bestRow.plusCode;
+        return { row: bestRow, score: bestScore, matchedLabel: label };
+    }
+    return null;
+}
+
+```
+
+#### 2. Double-check the `Checheng` row in your `PlusCode.csv`
+
+Open `PlusCode.csv` in a plain text editor (or check it on GitHub) and make sure the line is comma-separated with no empty `K2` field and exact spelling:
+
+```csv
+7QJ23PF7,Pingtung,Checheng,屏東縣,車城鄉
+
+```
+
+And make sure there isn't a separate row with `Pingtung,Pingtung` (Pingtung City) that happens to sit in northern Pingtung (`7QM2` is closer to `22.67°N` Pingtung City than `7QJ2` is—Wait: let's keep in mind `7QJ2` is `22.0°N–23.0°N` and `7QM2` is `23.0°N–24.0°N`, so **even for Pingtung City (`22.67°N`), `7QJ23PR9` (`22.09°N`) is 64 km away while `7QM23PR9` (`23.09°N`) is 47 km away!** That's why matching `Pingtung City` instead of `Checheng` flipped the latitude up by 1° to **`23.09054`**!).
+
+---
+
+### Verification After Patching
+
+Re-enter:
+
+```text
+3PR9+628 Haikou Village, Checheng Township, Pingtung County
+
+```
+
+`#itemStatusBar` should immediately show:
+
+```text
+3PR9+628 → 7QJ23PR9+628 (checheng, 1.9 km) → 22.09054,120.71758
+
+```
+
+# COMMENT 35:
+
+1. The record in PlusCode.csv exactly shows "
+7QJ2MFCQ,Pingtung,Pingtung,屏東縣,屏東市
+..........
+7QJ23PF7,Pingtung,Checheng,屏東縣,車城鄉"
+2. the script successfully pinned user's input 3PQ8+XWM 海口村 屏東縣 車城鄉
+3. However the script failed to pin user's input "3PR9+628 Haikou Village, Checheng Township, Pingtung County"
+4. Approve to Strip common suffixes (county, city, township, district, village) and extra spaces when comparing.
+5. The script shall collectively compare keywords for user's input coordinates with the records in PlusCode.csv.
+6. Decline the modified weight on county/township
+7. Find the real cause and, if available, give a method to prove it. 
+
+# GEMINI 35:
+I found the **exact bug**—and it has nothing to do with `PlusCode.csv` formatting or the county/township weights.
+
+### The Real Cause
+
+Look at these two lines in `findBestAdminArea()` in **v27.0**:
+
+```javascript
+if ((row.k1 && ctx.includes(row.k1)) || (row.k4 && ctx.includes(row.k4))) {
+    score += 100;
+}
+if ((row.k2 && ctx.includes(row.k2)) || (row.k5 && ctx.includes(row.k5))) {
+    score += 90;
+}
+
+```
+
+Now trace what happens when the input is:
+
+```text
+3PR9+628 Haikou Village, Checheng Township, Pingtung County
+
+```
+
+1. **Row 1: `7QJ2MFCQ, Pingtung, Pingtung, 屏東縣, 屏東市`**
+* `row.k1` is `"pingtung"` → `ctx.includes("pingtung")` is **`true`** → `+100`
+* `row.k2` is `"pingtung"` → `ctx.includes("pingtung")` is **`true`** → `+90`
+* **Total Score = `190`!** (The word `"pingtung"` was **double-counted** because both `K1` and `K2` are `"pingtung"` for Pingtung City.)
+
+
+2. **Row 2: `7QJ23PF7, Pingtung, Checheng, 屏東縣, 車城鄉`**
+* `row.k1` is `"pingtung"` → `ctx.includes("pingtung")` is **`true`** → `+100`
+* `row.k2` is `"checheng"` → `ctx.includes("checheng")` is **`true`** → `+90`
+* **Total Score = `190`!**
+
+
+3. **Tie-Breaker Bug:**
+Because the update condition is **strictly greater than** (`if (score > bestScore)`), **whichever row appears first in `PlusCode.csv` wins the tie**.
+* In your `PlusCode.csv`, **`7QJ2MFCQ` (Pingtung City)** appears **before** **`7QJ23PF7` (Checheng)**.
+* So Pingtung City (`190`) wins over Checheng (`190`).
+* Because Pingtung City is at **~22.67°N**, `7QM23PR9` (`23.09°N`) is **47 km** away, while `7QJ23PR9` (`22.09°N`) is **64 km** away—so the script picked **`7QM2`**!
+
+
+4. **Why Chinese (`3PQ8+XWM 海口村 屏東縣 車城鄉`) worked:**
+* In Chinese, `k4` is **`屏東縣`** and `k5` is **`屏東市`**. They are **different strings**, so Pingtung City only scored **`100`** (`屏東縣` matched, `屏東市` did not).
+* Checheng scored **`190`** (`屏東縣` + `車城鄉`), beating Pingtung City cleanly.
+
+
+
+---
+
+### How to Prove It (2-Second Test)
+
+Without changing any code, paste this into the **Description / Coord** box in `Rtplaner.html`:
+
+```text
+3PR9+628 Checheng Township
+
+```
+
+*(No `"Pingtung County"`.)*
+
+* `Pingtung City` scores **`0`**.
+* `Checheng` scores **`90`**.
+* `#itemStatusBar` will immediately pin to **`7QJ23PR9+628 (checheng, 1.9 km) → 22.09054,120.71758`**.
+
+---
+
+### How to Fix It (Keeping Your Exact `100` / `90` Weights)
+
+Prevent a row from double-counting the **exact same keyword** for both `K1` and `K2` (just like Chinese `屏東縣` vs `屏東市` already avoids). Track the matched token or simply skip the `K2` bonus when `k2 === k1`:
+
+```javascript
+function normalizeAdminText(str) {
+    return (str || '')
+        .toLowerCase()
+        .replace(/\b(county|city|township|district|village)\b/g, ' ')
+        .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
+        .trim();
+}
+
+function findBestAdminArea(contextText) {
+    const ctx = normalizeAdminText(contextText);
+    if (!ctx || plusCodeTable.length === 0) return null;
+
+    let bestRow = null;
+    let bestScore = 0;
+
+    for (let i = 0; i < plusCodeTable.length; i++) {
+        const row = plusCodeTable[i];
+        let score = 0;
+
+        const k1 = normalizeAdminText(row.k1);
+        const k4 = (row.k4 || '').toLowerCase().trim();
+        const k2 = normalizeAdminText(row.k2);
+        const k5 = (row.k5 || '').toLowerCase().trim();
+
+        const countyMatched = (k1 && ctx.includes(k1)) || (k4 && ctx.includes(k4));
+        const townMatched = (k2 && ctx.includes(k2)) || (k5 && ctx.includes(k5));
+
+        if (countyMatched) {
+            score += 100;
+        }
+        // Only award the +90 township score if it is a DISTINCT keyword from the county
+        if (townMatched && !(countyMatched && k2 === k1 && k5 !== k4)) {
+            score += 90;
+        }
+
+        if (score > bestScore) {
+            bestScore = score;
+            bestRow = row;
+        }
+    }
+
+    if (bestScore > 0 && bestRow) {
+        const label = bestRow.k2 || bestRow.k5 || bestRow.k1 || bestRow.k4 || bestRow.plusCode;
+        return { row: bestRow, score: bestScore, matchedLabel: label };
+    }
+    return null;
+}
+
+```
+
+With that one-line guard:
+
+* **Pingtung City** (`k1="pingtung"`, `k2="pingtung"`) scores **`100`** on `"Checheng Township, Pingtung County"`.
+* **Checheng** (`k1="pingtung"`, `k2="checheng"`) scores **`190`** and wins cleanly.
+* And if a user literally types `"Pingtung City"`, it still works because `countyMatched` (`+100`) still selects Pingtung City when no other township matches.
+
+*(This same bug would also have hit every other same-name county/city pair in Taiwan, such as `Yilan,Yilan`, `Hsinchu,Hsinchu`, `Hualien,Hualien`, `Taitung,Taitung`, `Nantou,Nantou`, `Miaoli,Miaoli`, `Changhua,Changhua`, and `Chiayi,Chiayi`.)*
+
+Let me know if you'd like me to apply this fix to the full **`Rtplaner.html` (v27.1)** or just keep the patch snippet above.
+
+# COMMENT 36:
+
+I want to modify the way to score:
+1. Read user's input coordinates such as "3PR9+628 Haikou Village, Checheng Township, Pingtung County"
+2. pick up the words after the plus code and treat them as "Haikou+Village+ Checheng+Township+Pingtung+County"
+3. Compare the treated words in above item with the records treated as "K1+K2" and "K4+K5" in PlusCode.csv regardless of sequence for K1/K2 or K4/K5.
+4. Collectively evaluate the packed user's input and records of PlusCode.csv.
+5. In this example, "Pingtung+Checheng" will get more score than "Pingtung+Pingtung".
+6. Show me the revised logic for my approval.
+
+# GEMINI 36:
+
+Here is the revised **order-independent `K1+K2` / `K4+K5` matching and scoring logic** for your review and approval before I update **`Rtplaner.html`**.
+
+### 1. Tokenize User Input (Order-Independent, Suffix-Stripped)
+
+Extract the locality text after the Plus Code, strip common administrative suffixes (`county`, `city`, `township`, `district`, `village`), remove punctuation, and convert it into a **frequency/count map** (multiset) of unique words:
+
+```javascript
+// Example input: "3PR9+628 Haikou Village, Checheng Township, Pingtung County"
+// contextText  : "Haikou Village, Checheng Township, Pingtung County"
+// normalized   : "haikou checheng pingtung"
+// inputTokens  : ["haikou", "checheng", "pingtung"]
+// inputCounts  : { haikou: 1, checheng: 1, pingtung: 1 }
+
+```
+
+For Chinese input like `"3PQ8+XWM 海口村 屏東縣 車城鄉"`, the raw string is also kept (`rawCtx = "海口村 屏東縣 車城鄉"`).
+
+### 2. Build `K1+K2` and `K4+K5` Pairs & Score **Without Reuse**
+
+For every row in `PlusCode.csv`, evaluate its English pair (`[k1, k2]`) and Chinese pair (`[k4, k5]`) against the user's input **regardless of order** (`K1` before `K2` or `K2` before `K1`), **consuming each matched user token once** so a single word like `"pingtung"` can never be counted twice for `"Pingtung+Pingtung"`:
+
+```javascript
+function scoreTokenPair(pairTokens, inputCounts) {
+    // Copy counts so each user word can only be consumed once per row
+    const available = { ...inputCounts };
+    let matchedCount = 0;
+
+    for (const token of pairTokens) {
+        if (!token) continue;
+        if (available[token] > 0) {
+            available[token]--; // Consume this occurrence once
+            matchedCount++;
+        }
+    }
+    return matchedCount;
+}
+
+```
+
+### 3. Trace on Your Exact Example
+
+Input: `"3PR9+628 Haikou Village, Checheng Township, Pingtung County"`
+Available user tokens: `{ haikou: 1, checheng: 1, pingtung: 1 }`
+
+| PlusCode.csv Record | Pair (`K1+K2`) | Match Trace | Score (`matchedCount`) |
+| --- | --- | --- | --- |
+| `7QJ2MFCQ` (Pingtung City) | `["pingtung", "pingtung"]` | 1st `"pingtung"` matched (`available.pingtung` → `0`); 2nd `"pingtung"` fails (`0` left) | **1** |
+| `7QJ23PF7` (Checheng) | `["pingtung", "checheng"]` | `"pingtung"` matched (`→ 0`); `"checheng"` matched (`→ 0`) | **2** ✅ |
+
+And for Chinese input: `"3PQ8+XWM 海口村 屏東縣 車城鄉"` (`rawCtx`):
+
+* For `7QJ2MFCQ` (`屏東縣` + `屏東市`): `屏東縣` matched, `屏東市` not found → **1**
+* For `7QJ23PF7` (`屏東縣` + `車城鄉`): `屏東縣` matched, `車城鄉` matched → **2** ✅
+
+### 4. Take the Better of English vs. Chinese & Select Highest Score
+
+```javascript
+function findBestAdminArea(contextText) {
+    const rawCtx = (contextText || '').toLowerCase().trim();
+    const normCtx = normalizeAdminText(contextText);
+    if (!normCtx && !rawCtx) return null;
+
+    // Build English word frequency map
+    const inputCounts = {};
+    normCtx.split(/\s+/).filter(Boolean).forEach(w => {
+        inputCounts[w] = (inputCounts[w] || 0) + 1;
+    });
+
+    let bestRow = null;
+    let bestScore = 0;
+
+    for (let i = 0; i < plusCodeTable.length; i++) {
+        const row = plusCodeTable[i];
+        const enScore = scoreTokenPair(
+            [normalizeAdminText(row.k1), normalizeAdminText(row.k2)],
+            inputCounts
+        );
+
+        let zhScore = 0;
+        const k4 = (row.k4 || '').toLowerCase().trim();
+        const k5 = (row.k5 || '').toLowerCase().trim();
+        if (k4 && rawCtx.includes(k4)) zhScore++;
+        if (k5 && rawCtx.includes(k5)) zhScore++;
+
+        const totalScore = Math.max(enScore, zhScore);
+        if (totalScore > bestScore) {
+            bestScore = totalScore;
+            bestRow = row;
+        }
+    }
+
+    if (bestScore > 0 && bestRow) {
+        const label = bestRow.k2 || bestRow.k5 || bestRow.k1 || bestRow.k4 || bestRow.plusCode;
+        return { row: bestRow, score: bestScore, matchedLabel: label };
+    }
+    return null;
+}
+
+```
+
+### Summary of Properties
+
+* **Order-independent:** `"Pingtung County, Checheng Township"` and `"Checheng Township, Pingtung County"` both score **2** on `Pingtung+Checheng`.
+* **No double-counting:** `"Pingtung+Pingtung"` scores **1** when `"pingtung"` appears only once in the input, and scores **2** only if the user explicitly enters `"Pingtung City, Pingtung County"`.
+* **No artificial county/township weight bias:** Both `K1`/`K2` and `K4`/`K5` contribute equally (`1` point per distinct matched token).
+
+Let me know if you approve this revised logic, and I will generate the complete updated **`Rtplaner.html` (v27.1)**.
+
+
+

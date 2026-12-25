@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Route Planner v27.0</title>
+    <title>Route Planner v27.1</title>
     <style>
         * { font-size: 13pt; box-sizing: border-box; }
         body { font-family: sans-serif; background: #121212; color: white; margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 100vh; }
@@ -168,7 +168,7 @@
     </style>
 </head>
 <body>
-    <div class="title-ribbon">Route Planner v27.0</div>
+    <div class="title-ribbon">Route Planner v27.1</div>
 
     <div class="container">
         <!-- FILE Menu & Add Location Controls -->
@@ -455,27 +455,58 @@
                 });
         }
 
+        /* Order-Independent K1+K2 / K4+K5 Multiset Token Matching */
+        function normalizeAdminText(str) {
+            return (str || '')
+                .toLowerCase()
+                .replace(/\b(county|city|township|district|village)\b/g, ' ')
+                .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
+                .trim();
+        }
+
+        function scoreTokenPair(pairTokens, inputCounts) {
+            const available = { ...inputCounts };
+            let matchedCount = 0;
+
+            for (const token of pairTokens) {
+                if (!token) continue;
+                if (available[token] > 0) {
+                    available[token]--; // Consume this occurrence once to prevent double-counting
+                    matchedCount++;
+                }
+            }
+            return matchedCount;
+        }
+
         function findBestAdminArea(contextText) {
-            const ctx = (contextText || '').toLowerCase().trim();
-            if (!ctx || plusCodeTable.length === 0) return null;
+            const rawCtx = (contextText || '').toLowerCase().trim();
+            const normCtx = normalizeAdminText(contextText);
+            if (!normCtx && !rawCtx) return null;
+
+            const inputCounts = {};
+            normCtx.split(/\s+/).filter(Boolean).forEach(w => {
+                inputCounts[w] = (inputCounts[w] || 0) + 1;
+            });
 
             let bestRow = null;
             let bestScore = 0;
 
             for (let i = 0; i < plusCodeTable.length; i++) {
                 const row = plusCodeTable[i];
-                let score = 0;
+                const enScore = scoreTokenPair(
+                    [normalizeAdminText(row.k1), normalizeAdminText(row.k2)],
+                    inputCounts
+                );
 
-                // Score each administrative level once: County (100) > Township (90)
-                if ((row.k1 && ctx.includes(row.k1)) || (row.k4 && ctx.includes(row.k4))) {
-                    score += 100;
-                }
-                if ((row.k2 && ctx.includes(row.k2)) || (row.k5 && ctx.includes(row.k5))) {
-                    score += 90;
-                }
+                let zhScore = 0;
+                const k4 = (row.k4 || '').toLowerCase().trim();
+                const k5 = (row.k5 || '').toLowerCase().trim();
+                if (k4 && rawCtx.includes(k4)) zhScore++;
+                if (k5 && rawCtx.includes(k5)) zhScore++;
 
-                if (score > bestScore) {
-                    bestScore = score;
+                const totalScore = Math.max(enScore, zhScore);
+                if (totalScore > bestScore) {
+                    bestScore = totalScore;
                     bestRow = row;
                 }
             }
@@ -542,7 +573,7 @@
             const upper = trimmed.toUpperCase();
             const match = upper.match(/[23456789CFGHJMPQRVWX]{2,8}\+[23456789CFGHJMPQRVWX]{2,3}/);
             if (!match) {
-                return { ok: false, error: 'Invalid input. Enter LAT,LNG (e.g. 25.0478,121.5170) or a valid Plus Code (e.g. 3PQ8+GQG Haikou Village, Checheng Township, Pingtung County).' };
+                return { ok: false, error: 'Invalid input. Enter LAT,LNG (e.g. 25.0478,121.5170) or a valid Plus Code (e.g. 3PR9+628 Haikou Village, Checheng Township, Pingtung County).' };
             }
 
             const token = match[0];
