@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Route Planner v27.1</title>
+    <title>Route Planner v27.2</title>
     <style>
         * { font-size: 13pt; box-sizing: border-box; }
         body { font-family: sans-serif; background: #121212; color: white; margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 100vh; }
@@ -168,7 +168,7 @@
     </style>
 </head>
 <body>
-    <div class="title-ribbon">Route Planner v27.1</div>
+    <div class="title-ribbon">Route Planner v27.2</div>
 
     <div class="container">
         <!-- FILE Menu & Add Location Controls -->
@@ -455,14 +455,15 @@
                 });
         }
 
-        /* Order-Independent K1+K2 / K4+K5 Multiset Token Matching */
-        function normalizeAdminText(str) {
-            return (str || '')
-                .toLowerCase()
-                .replace(/\b(county|city|township|district|village)\b/g, ' ')
-                .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
-                .trim();
-        }
+/* Order-Independent K1+K2 / K4+K5 Multiset Token Matching */
+function normalizeAdminText(str) {
+    return (str || '')
+        .toLowerCase()
+        .replace(/['’\-–—]/g, '') // Remove apostrophes and hyphens so "Ren'ai" -> "renai", "San-chong" -> "sanchong"
+        .replace(/\b(county|city|township|district|village)\b/g, ' ')
+        .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
+        .trim();
+}   
 
         function scoreTokenPair(pairTokens, inputCounts) {
             const available = { ...inputCounts };
